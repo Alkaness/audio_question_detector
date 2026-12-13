@@ -4,6 +4,8 @@ Parses PDF, DOCX, and TXT files. Stores context for prompt injection.
 """
 
 import json
+import os
+import tempfile
 from pathlib import Path
 
 CONTEXT_FILE = Path.home() / ".audio_detector_context.json"
@@ -43,40 +45,66 @@ def load_context():
             defaults.update(saved)
     except Exception as e:
         print(f"[ContextManager] Error loading context: {e}")
+        keep_unreadable(CONTEXT_FILE)
     return defaults
 
 
 def save_context(context):
     """Save context to disk."""
     try:
-        with open(CONTEXT_FILE, 'w', encoding='utf-8') as f:
-            json.dump(context, f, ensure_ascii=False, indent=2)
+        write_json_atomic(CONTEXT_FILE, context)
     except Exception as e:
         print(f"[ContextManager] Error saving context: {e}")
 
 
+def write_json_atomic(path, data):
+    """Save `data` as JSON that only the owner can read and write.
+
+    The data goes to a temporary file that then replaces `path`, so a crash
+    leaves the old file or the new one, never a partial one.
+    """
+    path = Path(path)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")  # mkstemp uses mode 0600
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def keep_unreadable(path):
+    """Rename a file that cannot be read to `<name>.bak`, so that the next save does not erase its content."""
+    copy = path.with_name(path.name + ".bak")
+    try:
+        os.replace(path, copy)
+        print(f"The unreadable file is kept as {copy}")
+        os.chmod(copy, 0o600)
+    except OSError as e:
+        print(f"Problem while keeping {path}: {e}")
+
+
 def parse_resume(file_path):
-    """Parse a resume file and extract text content.
+    """Extract the text of a .pdf, .docx or .txt resume.
 
-    Supports: .pdf, .docx, .doc, .txt
-
-    Args:
-        file_path: Path to the resume file.
-
-    Returns:
-        Extracted text string, or error message.
+    Raises ValueError with a message for the user if the file has another
+    format, cannot be read, or contains no text.
     """
     path = Path(file_path)
-    suffix = path.suffix.lower()
-
-    if suffix == '.txt':
-        return _parse_txt(path)
-    elif suffix == '.pdf':
-        return _parse_pdf(path)
-    elif suffix in ('.docx', '.doc'):
-        return _parse_docx(path)
-    else:
-        return f"Unsupported file format: {suffix}. Use .pdf, .docx, or .txt"
+    parser = {'.txt': _parse_txt, '.pdf': _parse_pdf, '.docx': _parse_docx}.get(path.suffix.lower())
+    if not parser:
+        raise ValueError(f"Unsupported file format: {path.suffix or path.name}. Use .pdf, .docx or .txt")
+    try:
+        text = parser(path)
+    except Exception as e:
+        raise ValueError(f"Could not read {path.name}: {e}") from e
+    if not text:
+        raise ValueError(f"No text found in {path.name}. A scanned PDF has none: "
+                         "use a PDF with selectable text, a .docx or a .txt file.")
+    return text
 
 
 def _parse_txt(path):
@@ -85,45 +113,34 @@ def _parse_txt(path):
         with open(path, 'r', encoding='utf-8') as f:
             return f.read().strip()
     except UnicodeDecodeError:
-        try:
-            with open(path, 'r', encoding='latin-1') as f:
-                return f.read().strip()
-        except Exception as e:
-            return f"Error reading text file: {e}"
-    except Exception as e:
-        return f"Error reading text file: {e}"
+        with open(path, 'r', encoding='latin-1') as f:
+            return f.read().strip()
 
 
 def _parse_pdf(path):
     """Parse PDF file using PyPDF2."""
     if not PYPDF2_AVAILABLE:
-        return "Error: PyPDF2 not installed. Run: pip install PyPDF2"
-    try:
-        text_parts = []
-        with open(path, 'rb') as f:
-            reader = PyPDF2.PdfReader(f)
-            for page in reader.pages:
-                page_text = page.extract_text()
-                if page_text:
-                    text_parts.append(page_text)
-        return '\n'.join(text_parts).strip()
-    except Exception as e:
-        return f"Error reading PDF: {e}"
+        raise RuntimeError("PyPDF2 is not installed. Run: pip install PyPDF2")
+    text_parts = []
+    with open(path, 'rb') as f:
+        reader = PyPDF2.PdfReader(f)
+        for page in reader.pages:
+            page_text = page.extract_text()
+            if page_text:
+                text_parts.append(page_text)
+    return '\n'.join(text_parts).strip()
 
 
 def _parse_docx(path):
     """Parse DOCX file using python-docx."""
     if not DOCX_AVAILABLE:
-        return "Error: python-docx not installed. Run: pip install python-docx"
-    try:
-        doc = docx.Document(str(path))
-        text_parts = []
-        for para in doc.paragraphs:
-            if para.text.strip():
-                text_parts.append(para.text)
-        return '\n'.join(text_parts).strip()
-    except Exception as e:
-        return f"Error reading DOCX: {e}"
+        raise RuntimeError("python-docx is not installed. Run: pip install python-docx")
+    doc = docx.Document(str(path))
+    text_parts = []
+    for para in doc.paragraphs:
+        if para.text.strip():
+            text_parts.append(para.text)
+    return '\n'.join(text_parts).strip()
 
 
 def build_context_prompt(context, max_chars=2000):

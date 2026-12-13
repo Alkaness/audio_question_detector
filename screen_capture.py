@@ -179,51 +179,52 @@ def analyze_screenshot(provider, img, language="English", mode="coding",
         callback_token: Called with (token) for each streamed token.
         callback_done: Called with (prompt_text, full_answer) when complete.
 
+    Every path calls callback_start and ends with callback_done. Errors are
+    streamed as tokens and become the answer, so callers always see them.
+
     Returns:
         Full analysis text, or error message.
     """
-    if not provider:
-        return "Error: No vision provider configured."
-
-    if not hasattr(provider, 'analyze_image') or not provider.supports_vision():
-        return "Error: Selected provider does not support image analysis."
-
-    # Encode image
-    b64 = image_to_base64(img)
-    if not b64:
-        return "Error: Failed to encode screenshot."
-
-    # Select prompt based on mode
-    if mode == "coding":
-        system_prompt = get_coding_analysis_prompt(language)
-    else:
-        system_prompt = get_general_screen_prompt(language)
-
-    if topic:
-        system_prompt += f"\n\nContext topic: {topic}"
-
     prompt_text = "[Screenshot Analysis]"
-
-    # Signal start
     if callback_start:
         callback_start(prompt_text)
 
+    full_answer = ""
     try:
-        full_answer = ""
+        if not provider:
+            raise RuntimeError("No vision provider configured.")
+        if not hasattr(provider, 'analyze_image') or not provider.supports_vision():
+            raise RuntimeError("Selected provider does not support image analysis.")
+
+        # Encode image
+        b64 = image_to_base64(img)
+        if not b64:
+            raise RuntimeError("Failed to encode screenshot.")
+
+        # Select prompt based on mode
+        if mode == "coding":
+            system_prompt = get_coding_analysis_prompt(language)
+        else:
+            system_prompt = get_general_screen_prompt(language)
+
+        if topic:
+            system_prompt += f"\n\nContext topic: {topic}"
+
         for token in provider.analyze_image(b64, system_prompt):
             full_answer += token
             if callback_token:
                 callback_token(token)
-
-        if callback_done:
-            callback_done(prompt_text, full_answer.strip())
-
-        return full_answer.strip()
+        if not full_answer.strip():
+            raise RuntimeError("The model returned an empty answer.")
     except Exception as e:
         error_msg = f"Error analyzing screenshot: {e}"
-        if callback_done:
-            callback_done(prompt_text, error_msg)
-        return error_msg
+        if callback_token:
+            callback_token(f"\n{error_msg}" if full_answer else error_msg)
+        full_answer = error_msg
+
+    if callback_done:
+        callback_done(prompt_text, full_answer.strip())
+    return full_answer.strip()
 
 
 def analyze_screenshot_async(provider, img, language="English", mode="coding",

@@ -4,7 +4,7 @@ from PyQt5.QtWidgets import (
     QDialog, QVBoxLayout
 )
 from PyQt5.QtCore import Qt, QPropertyAnimation, QRect, QEasingCurve, pyqtProperty, QSize, QPoint
-from PyQt5.QtGui import QColor, QPainter, QBrush, QPen, QFont, QCursor
+from PyQt5.QtGui import QColor, QPainter, QBrush, QFont, QCursor
 
 from styles import COLORS, FONTS
 
@@ -315,21 +315,3 @@ class ModernConfirmDialog(QDialog):
 
         card_layout.addLayout(btn_row)
         self.setFixedWidth(360)
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        
-        c = COLORS[self.theme]
-        
-        # Outlined dot
-        color = QColor(self.color)
-        if self.is_pulsing:
-            color.setAlpha(self._pulse_alpha)
-            
-        painter.setBrush(color)
-        painter.setPen(QPen(QColor(c['border']), 1))
-        painter.drawEllipse(2, 2, self.width() - 4, self.height() - 4)
-
-
-

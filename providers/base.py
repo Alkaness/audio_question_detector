@@ -8,8 +8,12 @@ from abc import ABC, abstractmethod
 class AIProvider(ABC):
     """Base class for all AI providers."""
 
-    def __init__(self, api_key=None, **kwargs):
+    DEFAULT_MODELS = {}  # model ID for each use: transcription, answer, vision, correction
+
+    def __init__(self, api_key=None, models=None, **kwargs):
         self.api_key = api_key
+        # An empty value in `models` means the default
+        self.models = {**self.DEFAULT_MODELS, **{use: model for use, model in (models or {}).items() if model}}
 
     @abstractmethod
     def transcribe(self, wav_buffer, language="uk", prompt="") -> str:
@@ -21,7 +25,7 @@ class AIProvider(ABC):
             prompt: Context prompt to improve accuracy
             
         Returns:
-            Transcribed text string, or empty string on failure.
+            Transcribed text string. Raises on failure; the caller shows the error.
         """
         pass
 

@@ -2,12 +2,12 @@
 sounddevice>=0.5.0
 numpy>=1.26.0
 python-dotenv>=1.0.0
-groq>=0.9.0
+groq>=1.7.0
 requests>=2.28.0
 PyQt5>=5.15.9
 
-# OpenAI provider (optional — for GPT-4o answers and vision)
-openai>=1.0.0
+# OpenAI provider (optional)
+openai>=3.35.1
 
 # Screen capture (for coding interview screenshot analysis)
 mss>=9.0.0
@@ -18,7 +18,8 @@ PyPDF2>=3.0.0
 python-docx>=1.0.0
 
 # Better VAD (ML-based speech detection, optional but recommended)
-webrtcvad>=2.0.10
+# webrtcvad-wheels: same `webrtcvad` module; the original 2.0.10 imports pkg_resources and fails on Python 3.12
+webrtcvad-wheels>=2.0.14
 
 # Linux: evdev for global hotkeys (via raw /dev/input)
 # Requires: sudo usermod -aG input $USER

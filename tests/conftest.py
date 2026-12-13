@@ -1,0 +1,105 @@
+"""Test setup: offscreen Qt, a throwaway home directory and no real API keys.
+
+Everything above the app import must run first: the app reads HOME at import
+time and calls load_dotenv(), which never overrides variables that already exist.
+"""
+import atexit
+import os
+import shutil
+import tempfile
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+_HOME = tempfile.mkdtemp(prefix="aqd-home-")
+atexit.register(shutil.rmtree, _HOME, ignore_errors=True)
+os.environ["HOME"] = _HOME
+os.environ["USERPROFILE"] = _HOME
+os.environ["GROQ_API_KEY"] = ""
+os.environ["OPENAI_API_KEY"] = ""
+
+import pytest  # noqa: E402
+from PyQt5.QtWidgets import QApplication  # noqa: E402
+
+import audio_detector_gui as app  # noqa: E402
+import context_manager  # noqa: E402
+from fakes import FakeConfigWindow, FakeProvider  # noqa: E402
+
+
+def do_nothing(self):
+    """Replaces app methods the tests must not run.
+
+    Module-level, not a lambda: PyQt keeps no reference to the function behind a
+    bound-method slot. A lambda patched over `start_detection` is freed when
+    monkeypatch restores the method, and the window's still-pending
+    QTimer.singleShot(..., self.start_detection) then calls freed memory.
+    """
+
+
+@pytest.fixture(scope="session", autouse=True)
+def qapp():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture(autouse=True)
+def isolated_files(tmp_path, monkeypatch):
+    """Point every file the app writes at this test's own directory."""
+    monkeypatch.setattr(app, "CONFIG_FILE", tmp_path / "config.json")
+    monkeypatch.setattr(app, "HISTORY_FILE", tmp_path / "history.jsonl")
+    monkeypatch.setattr(context_manager, "CONTEXT_FILE", tmp_path / "context.json")
+    return tmp_path
+
+
+@pytest.fixture
+def make_config_window(monkeypatch):
+    """Build settings windows without listing audio devices or checking for updates."""
+    monkeypatch.setattr(app, "get_audio_sources", lambda: [("Microphone", "mic")])
+    monkeypatch.setattr(app.ConfigWindow, "check_for_updates", do_nothing)
+    windows = []
+
+    def make():
+        window = app.ConfigWindow()
+        windows.append(window)
+        return window
+
+    yield make
+    for window in windows:
+        window.stop_session()
+        window._force_quit = True
+        window.close()
+
+
+@pytest.fixture
+def make_test_window(monkeypatch):
+    """Build Test Mode windows without starting audio capture."""
+    monkeypatch.setattr(app.TestModeWindow, "start_detection", do_nothing)
+    windows = []
+
+    def make(**kwargs):
+        kwargs.setdefault("answer_provider", FakeProvider())
+        window = app.TestModeWindow(None, 16000, FakeConfigWindow(), **kwargs)
+        windows.append(window)
+        return window
+
+    yield make
+    for window in windows:
+        window.close()
+
+
+@pytest.fixture
+def make_overlay(monkeypatch):
+    """Build OverlayWindows without audio capture, hotkey threads, stealth calls or process renaming."""
+    monkeypatch.setattr(app, "SETPROCTITLE_AVAILABLE", False)
+    monkeypatch.setattr(app, "EVDEV_AVAILABLE", True)
+    monkeypatch.setattr(app.HotkeyManager, "start", lambda self: True)
+    monkeypatch.setattr(app.OverlayWindow, "setup_stealth", do_nothing)
+    monkeypatch.setattr(app.OverlayWindow, "start_detection", do_nothing)
+    windows = []
+
+    def make(config=None, **kwargs):
+        kwargs.setdefault("answer_provider", FakeProvider())
+        window = app.OverlayWindow(None, 16000, FakeConfigWindow(), config=config or {}, **kwargs)
+        windows.append(window)
+        return window
+
+    yield make
+    for window in windows:
+        window.close()

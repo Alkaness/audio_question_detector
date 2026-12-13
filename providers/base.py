@@ -21,7 +21,7 @@ class AIProvider(ABC):
             prompt: Context prompt to improve accuracy
             
         Returns:
-            Transcribed text string, or empty string on failure.
+            Transcribed text string. Raises on failure; the caller shows the error.
         """
         pass
 

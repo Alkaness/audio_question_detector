@@ -42,6 +42,10 @@ build_venv/
 # Logs
 *.log
 
+# Tool caches
+.pytest_cache/
+.ruff_cache/
+
 # Test screenshots
 test_captured_*.png
 

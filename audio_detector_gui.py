@@ -5,7 +5,7 @@ Cross-platform: auto-detects Linux/Windows for hotkeys, audio sources, and steal
 Multi-window architecture: Config → Test Mode / Overlay Mode
 """
 
-import sys, os, time, queue, threading, subprocess, re, html, shutil
+import sys, os, time, queue, threading, subprocess, html, shutil
 import wave, json, platform
 from io import BytesIO
 from datetime import datetime
@@ -24,7 +24,7 @@ from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
                              QTextEdit, QGroupBox, QMessageBox,
                              QLineEdit, QDialog, QScrollArea, QCheckBox,
                              QRubberBand, QSystemTrayIcon, QMenu, QAction,
-                             QFileDialog, QSplitter, QTextBrowser, QGridLayout)
+                             QFileDialog, QSplitter, QTextBrowser, QGridLayout, QLayout, QSizePolicy)
 from PyQt5.QtCore import Qt, QTimer, pyqtSignal, QObject, QPoint, QRect, QSize, QUrl, QThread
 from PyQt5.QtGui import QFont, QTextCursor, QColor, QPalette, QPainter, QPen, QDesktopServices, QIcon, QPixmap
 
@@ -35,8 +35,8 @@ from providers import get_provider, PROVIDER_NAMES, TRANSCRIPTION_PROVIDERS, ANS
 from styles import COLORS, get_stylesheet, apply_theme_palette
 from modern_widgets import (ModernButton, ModernInput, ModernToggle, ModernCard,
                             ModernComboBox, ModernDialog, ModernConfirmDialog)
-from languages import get_language_names, get_question_words, get_all_question_words, get_whisper_code
-from context_manager import (load_context, save_context, parse_resume,
+from languages import get_language_names, get_whisper_code, looks_like_question, question_cues
+from context_manager import (load_context, save_context, parse_resume, write_json_atomic,
                              build_context_prompt, get_resume_summary, get_jd_summary)
 import screen_capture
 
@@ -118,7 +118,8 @@ def esc(text):
 def load_config():
     """Load saved settings from config file."""
     defaults = {
-        "language": "English",
+        "language": "English",  # answer language
+        "speech_language": "Auto",  # "Auto" = Whisper detects it
         "topic": "",
         "whisper_prompt": "",
         "font_size": 16,
@@ -128,7 +129,7 @@ def load_config():
         "answer_provider": "groq",
         "overlay_geometry": None,  # None = fullscreen
         "source_name": None,
-        "interview_mode": "coding",  # "coding" or "non-coding"
+        "interview_mode": "coding",  # "coding" or "non_coding"
         "show_all_transcriptions": True,
         "overlay_opacity": 0.85,
         "auto_correct": True,
@@ -147,10 +148,17 @@ def load_config():
 def save_config(config):
     """Save settings to config file."""
     try:
-        with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
-            json.dump(config, f, ensure_ascii=False, indent=2)
+        write_json_atomic(CONFIG_FILE, config)
     except Exception as e:
         print(f"[Config] Warning saving config: {e}")
+
+
+def _version_tuple(version):
+    """'2.10.0' -> (2, 10, 0), or None if it is not a version number."""
+    try:
+        return tuple(int(part) for part in version.split("."))
+    except ValueError:
+        return None
 
 # Settings
 SAMPLE_RATE = 16000
@@ -227,12 +235,41 @@ class ScreenAnalysisWorker(QObject):
         )
 
 
+# Keeps each running analysis (thread, worker) referenced until it finishes, even if its window is gone.
+_analysis_threads = []
+
+
+def _start_screen_analysis(window, provider, img):
+    """Stream a screenshot analysis into `window`. Refuses while the window's last analysis still runs."""
+    thread = getattr(window, "analysis_thread", None)
+    if thread is not None and thread.isRunning():
+        window.log_message("Screen analysis already running — wait for it to finish.", "error")
+        return False
+
+    window.analysis_thread = QThread()
+    window.analysis_worker = ScreenAnalysisWorker(
+        provider=provider,
+        img=img,
+        language=window.language,
+        mode=window.interview_mode,
+        topic=window.topic
+    )
+    window.analysis_worker.moveToThread(window.analysis_thread)
+    window.analysis_worker.sig_start.connect(window.on_answer_start, Qt.QueuedConnection)
+    window.analysis_worker.sig_token.connect(window.on_answer_token, Qt.QueuedConnection)
+    window.analysis_worker.sig_done.connect(window.on_answer_done, Qt.QueuedConnection)
+    window.analysis_worker.sig_done.connect(window.analysis_thread.quit, Qt.QueuedConnection)
+    window.analysis_thread.started.connect(window.analysis_worker.run)
+    _analysis_threads[:] = [pair for pair in _analysis_threads if pair[0].isRunning()]
+    _analysis_threads.append((window.analysis_thread, window.analysis_worker))
+    window.analysis_thread.start()
+    return True
 
 
 class AudioDetectorWorker:
     """Worker for audio processing in a separate thread"""
 
-    def __init__(self, device_index, signals, sample_rate=SAMPLE_RATE, language="Ukrainian", topic="", whisper_prompt="", transcription_provider=None, answer_provider=None, context_prompt="", mode="coding", auto_correct=True):
+    def __init__(self, device_index, signals, sample_rate=SAMPLE_RATE, language="Ukrainian", topic="", whisper_prompt="", transcription_provider=None, answer_provider=None, context_prompt="", mode="coding", auto_correct=True, speech_language="Auto"):
         self.device_index = device_index
         self.signals = signals
         self.sample_rate = sample_rate
@@ -242,22 +279,27 @@ class AudioDetectorWorker:
         self.audio_queue = queue.Queue()
         self.last_transcription = ""
         self.conversation_history = []
-        self.language = language
+        self.language = language  # Answer language
+        self.speech_language = speech_language  # "Auto" lets Whisper detect it
         self.topic = topic
         self.context_prompt = context_prompt  # Resume + JD context
         self.mode = mode  # "coding" or "non-coding"
         self.whisper_prompt = whisper_prompt.strip() if whisper_prompt else DEFAULT_WHISPER_PROMPT
         self.auto_correct = auto_correct
-        self.question_words = set(get_question_words(self.language))
+        # Auto-detect: the speech may be English or the answer language
+        detection_languages = ["English", language] if speech_language == "Auto" else [speech_language]
+        self.question_cues = question_cues(detection_languages)
+        self._last_error = None
 
-        # WebRTC VAD (if available)
+        # WebRTC VAD (if available and the sample rate is one it supports)
         self._vad = None
-        if WEBRTC_VAD_AVAILABLE:
-            try:
-                self._vad = webrtcvad.Vad(2)  # aggressiveness 0-3 (2 = balanced)
-                self.signals.log.emit("Using WebRTC VAD (ML-based speech detection)", "success")
-            except Exception:
-                pass
+        if not WEBRTC_VAD_AVAILABLE:
+            self.signals.log.emit("Using volume-based speech detection: webrtcvad is not installed", "info")
+        elif sample_rate not in (8000, 16000, 32000, 48000):
+            self.signals.log.emit(f"Using volume-based speech detection: WebRTC VAD does not support {sample_rate} Hz", "info")
+        else:
+            self._vad = webrtcvad.Vad(2)  # aggressiveness 0-3 (2 = balanced)
+            self.signals.log.emit("Using WebRTC VAD (ML-based speech detection)", "success")
 
         # Cached VAD parameters (computed once)
         self._min_frames = int(sample_rate * MIN_CHUNK_DURATION)
@@ -291,15 +333,22 @@ class AudioDetectorWorker:
                 prompt = prev_context + " " + self.whisper_prompt[:100]
             result = self.transcription_provider.transcribe(
                 wav_buffer,
-                language=get_whisper_code(self.language),
+                language=None if self.speech_language == "Auto" else get_whisper_code(self.speech_language),
                 prompt=prompt
             )
             if result:
                 self.last_transcription = result
+            self._last_error = None
             return result
         except Exception as e:
-            self.signals.log.emit(f"Transcription error: {e}", "error")
+            self._log_error(f"Transcription error: {e}")
             return ""
+
+    def _log_error(self, message):
+        """Log an error, but not again while it repeats (a bad API key fails every chunk)."""
+        if message != self._last_error:
+            self.signals.log.emit(message, "error")
+        self._last_error = message
 
     def correct_transcription(self, raw_text):
         try:
@@ -314,66 +363,63 @@ class AudioDetectorWorker:
 
     def is_question(self, text):
         """Check if transcription is likely a question."""
-        if not text or len(text.strip()) < 5:
+        text = (text or "").strip()
+        if len(text) < 4:
             return False
-        text_lower = text.lower().strip()
-        # Check for question mark
-        if text.strip().endswith('?'):
-            return True
-        # Check for question words at start of sentence (scoped to selected language)
-        words = text_lower.split()
-        if words:
-            first_word_clean = re.sub(r'^\W+|\W+$', '', words[0])
-            if first_word_clean in self.question_words:
-                return True
-        return False
+        return text.endswith(("?", "？", "؟")) or looks_like_question(text, self.question_cues)
 
     def answer_question(self, question):
         """Generate answer with streaming tokens."""
+        topic_ctx = ""
+        if self.topic:
+            topic_ctx = f"The conversation topic is: {self.topic}. Focus your answers on this domain. "
+        code_ctx = ""
+        if self.mode == "coding":
+            code_ctx = "If the question is about technology/programming, you may include a code example. "
+        system_prompt = (
+            f"You are a helpful AI assistant that answers any questions. "
+            f"ALWAYS respond in {self.language}, even if the question is in another language. "
+            f"{topic_ctx}"
+            f"Give concise, clear answers (2-3 sentences maximum). "
+            f"{code_ctx}"
+            f"Explain in simple terms so the person can quickly understand and respond in conversation. "
+            f"Take into account the context of previous questions and answers in the conversation."
+        )
+        # Inject resume/JD context if available
+        if self.context_prompt:
+            system_prompt += "\n" + self.context_prompt
+        messages = [{"role": "system", "content": system_prompt}]
+        for prev_q, prev_a in self.conversation_history[-10:]:
+            messages.append({"role": "user", "content": prev_q})
+            messages.append({"role": "assistant", "content": prev_a})
+        messages.append({"role": "user", "content": question})
+
+        # Signal UI to prepare answer block
+        self.signals.answer_start.emit(question)
+
+        # Streaming response via provider
+        full_answer = ""
         try:
-            topic_ctx = ""
-            if self.topic:
-                topic_ctx = f"The conversation topic is: {self.topic}. Focus your answers on this domain. "
-            system_prompt = (
-                f"You are a helpful AI assistant that answers any questions. "
-                f"ALWAYS respond in {self.language}, even if the question is in another language. "
-                f"{topic_ctx}"
-                f"Give concise, clear answers (2-3 sentences maximum). "
-                f"If the question is about technology/programming, you may include a code example. "
-                f"Explain in simple terms so the person can quickly understand and respond in conversation. "
-                f"Take into account the context of previous questions and answers in the conversation."
-            )
-            # Inject resume/JD context if available
-            if self.context_prompt:
-                system_prompt += "\n" + self.context_prompt
-            messages = [{"role": "system", "content": system_prompt}]
-            for prev_q, prev_a in self.conversation_history[-10:]:
-                messages.append({"role": "user", "content": prev_q})
-                messages.append({"role": "assistant", "content": prev_a})
-            messages.append({"role": "user", "content": question})
-
-            # Signal UI to prepare answer block
-            self.signals.answer_start.emit(question)
-
-            # Streaming response via provider
-            full_answer = ""
             for token in self.answer_provider.answer_stream(messages):
                 full_answer += token
                 self.signals.answer_token.emit(token)
-
-            answer = full_answer.strip()
-
-            self.conversation_history.append((question, answer))
-            if len(self.conversation_history) > 10:
-                self.conversation_history = self.conversation_history[-10:]
-            self._save_to_history(question, answer)
-
-            # Signal UI that answer is complete (for confidence badge update)
-            self.signals.answer_done.emit(question, answer)
-            return answer
         except Exception as e:
-            self.signals.log.emit(f"Answer generation error: {e}", "error")
+            # Finish the answer block, but keep the failed exchange out of history and memory
+            self._log_error(f"Answer generation error: {e}")
+            self.signals.answer_done.emit(question, full_answer.strip())
             return "Sorry, could not generate an answer."
+
+        answer = full_answer.strip()
+        self._last_error = None
+
+        self.conversation_history.append((question, answer))
+        if len(self.conversation_history) > 10:
+            self.conversation_history = self.conversation_history[-10:]
+        self._save_to_history(question, answer)
+
+        # Signal UI that answer is complete (for confidence badge update)
+        self.signals.answer_done.emit(question, answer)
+        return answer
 
     def _save_to_history(self, question, answer):
         """Append Q&A to history JSONL file (append-only, crash-safe)."""
@@ -386,6 +432,7 @@ class AudioDetectorWorker:
                 "topic": self.topic
             }, ensure_ascii=False)
             with open(HISTORY_FILE, 'a', encoding='utf-8') as f:
+                os.chmod(HISTORY_FILE, 0o600)  # private, also if an older version created it
                 f.write(entry + '\n')
         except Exception as e:
             print(f"[History] Warning saving to history: {e}")
@@ -466,6 +513,7 @@ class AudioDetectorWorker:
         self.is_running = True
         self.signals.log.emit(f"Starting capture from device {self.device_index}", "success")
         self.signals.log.emit(f"Sample rate: {self.sample_rate} Hz | VAD: {MIN_CHUNK_DURATION}-{MAX_CHUNK_DURATION}s", "info")
+        status = "stopped"
         try:
             with sd.InputStream(
                 device=self.device_index,
@@ -507,11 +555,11 @@ class AudioDetectorWorker:
                         continue
         except Exception as e:
             self.signals.log.emit(f"Error: {e}", "error")
-            self.signals.stopped.emit("error")
+            status = "error"
         finally:
             self.is_running = False
             self.signals.log.emit("Capture stopped", "info")
-            self.signals.stopped.emit("stopped")
+            self.signals.stopped.emit(status)
 
     def stop(self):
         self.is_running = False
@@ -571,14 +619,8 @@ class HotkeyManager:
             pass
         return keyboards
 
-    def _listen_loop_evdev(self):
+    def _listen_loop_evdev(self, keyboards):
         """Main keyboard listener loop — Linux evdev"""
-        keyboards = self._find_keyboards()
-        if not keyboards:
-            print("[HotkeyManager] No keyboards found. Add user to input group:", flush=True)
-            print("  sudo usermod -aG input $USER", flush=True)
-            print("  Then log out and log back in.", flush=True)
-            return
         print(f"[HotkeyManager] Found {len(keyboards)} keyboards active.", flush=True)
         import select as sel
         
@@ -590,17 +632,20 @@ class HotkeyManager:
             ecodes.KEY_F10: 'f10', ecodes.KEY_F11: 'f11', ecodes.KEY_F12: 'f12'
         }
 
-        while self._running:
-            try:
-                r, _, _ = sel.select(keyboards, [], [], 0.1)
-                for device in r:
-                    for event in device.read():
-                        if event.type == ecodes.EV_KEY and event.value == 1:
-                            key_name = code_map.get(event.code)
-                            if key_name:
-                                self._trigger_key(key_name)
-            except Exception:
-                continue
+        while self._running and keyboards:
+            r, _, _ = sel.select(keyboards, [], [], 0.1)
+            for device in r:
+                try:
+                    events = list(device.read())
+                except OSError:
+                    # Unplugged: select() keeps reporting it readable, so the loop would spin
+                    keyboards.remove(device)
+                    continue
+                for event in events:
+                    if event.type == ecodes.EV_KEY and event.value == 1:
+                        key_name = code_map.get(event.code)
+                        if key_name:
+                            self._trigger_key(key_name)
 
     # ── Windows / macOS (pynput) ──
     def _on_key_press_pynput(self, key):
@@ -614,15 +659,22 @@ class HotkeyManager:
 
     # ── Cross-platform start/stop ──
     def start(self):
+        """Start listening in the background. Returns False when no keyboard can be read."""
         if IS_LINUX and EVDEV_AVAILABLE:
+            keyboards = self._find_keyboards()
+            if not keyboards:
+                return False
             self._running = True
-            self._thread = threading.Thread(target=self._listen_loop_evdev, daemon=True)
+            self._thread = threading.Thread(target=self._listen_loop_evdev, args=(keyboards,), daemon=True)
             self._thread.start()
         elif (IS_WINDOWS or IS_MACOS) and PYNPUT_AVAILABLE:
             self._listener = pynput_keyboard.Listener(on_press=self._on_key_press_pynput)
             self._listener.daemon = True
             self._listener.start()
             print("[HotkeyManager] pynput listener started.", flush=True)
+        else:
+            return False
+        return True
 
     def stop(self):
         self._running = False
@@ -672,6 +724,41 @@ def _get_audio_sources_linux():
     except Exception:
         pass
     return monitor_devices + input_devices
+
+# The default source that set_default_source() replaced
+_saved_default_source = None
+
+
+def set_default_source(source_name):
+    """Linux: make `source_name` the default source, remembering the current one for restore_default_source()."""
+    global _saved_default_source
+    _saved_default_source = _get_default_source()
+    subprocess.run(['pactl', 'set-default-source', source_name], check=True)
+
+
+def restore_default_source():
+    """Linux: make the source that set_default_source() replaced the default again."""
+    global _saved_default_source
+    if _saved_default_source:
+        try:
+            subprocess.run(['pactl', 'set-default-source', _saved_default_source], check=True)
+        except Exception as e:
+            print(f"[Audio] Could not restore the default source: {e}")
+    _saved_default_source = None
+
+
+def _get_default_source():
+    """The current default source, or None if pactl cannot tell."""
+    try:
+        # LC_ALL=C because pactl translates the "Default Source" label
+        info = subprocess.run(['pactl', 'info'], capture_output=True, text=True, check=True,
+                              env={**os.environ, 'LC_ALL': 'C'}).stdout
+    except Exception:
+        return None
+    for line in info.splitlines():
+        if line.startswith('Default Source:'):
+            return line.split(':', 1)[1].strip()
+    return None
 
 def _get_audio_sources_windows():
     """Windows: get sources via sounddevice"""
@@ -835,9 +922,13 @@ class AreaSelectionWindow(QWidget):
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.LeftButton:
             rect = self.rubberband.geometry()
+            if rect.width() < 100 or rect.height() < 100:
+                self.rubberband.hide()  # too small to show answers in: let the user drag again
+                return
+            top_left = self.mapToGlobal(rect.topLeft())
             self.close()
-            # Save geometry to config
-            self.parent_config.config["overlay_geometry"] = [rect.x(), rect.y(), rect.width(), rect.height()]
+            # Save geometry to config, in screen coordinates
+            self.parent_config.config["overlay_geometry"] = [top_left.x(), top_left.y(), rect.width(), rect.height()]
             save_config(self.parent_config.config)
             self.parent_config.show()
             ModernDialog(
@@ -861,8 +952,7 @@ class ConfigWindow(QWidget):
         self.config = load_config()
         self.user_context = load_context()  # Resume + JD
         self.audio_sources = get_audio_sources()
-        self.test_window = None
-        self.overlay_window = None
+        self.session = None  # the running Test Mode or Overlay window
         self.history_window = None
         self._force_quit = False  # True when user explicitly quits
         self.init_ui()
@@ -874,14 +964,8 @@ class ConfigWindow(QWidget):
 
     def init_ui(self):
         self.setWindowTitle("Audio Question Detector — Settings")
-        self.setMinimumSize(520, 900)
+        self.setMinimumWidth(520)
         self.theme = self.config.get("theme", "dark")
-        
-        # Center on screen
-        screen = QApplication.primaryScreen().geometry()
-        x = (screen.width() - 520) // 2
-        y = (screen.height() - 900) // 2
-        self.move(x, y)
         
         # Apply base stylesheet
         self.setStyleSheet(get_stylesheet(self.theme))
@@ -932,7 +1016,7 @@ class ConfigWindow(QWidget):
         source_row.addWidget(refresh_btn)
         card_layout.addLayout(source_row)
 
-        # 2. Interview Mode & Language Row
+        # 2. Interview Mode & Display Row
         row2 = QHBoxLayout()
         row2.setContentsMargins(0, 0, 0, 0)
         row2.setSpacing(12)
@@ -946,9 +1030,11 @@ class ConfigWindow(QWidget):
         mode_layout.addWidget(mode_lbl)
         
         self.interview_mode_combo = ModernComboBox(self.theme)
-        self.interview_mode_combo.addItems(["Coding", "Non-Coding"])
-        saved_interview_mode = self.config.get("interview_mode", "coding")
-        self.interview_mode_combo.setCurrentText(saved_interview_mode.capitalize())
+        self.interview_mode_combo.addItem("Coding", "coding")
+        self.interview_mode_combo.addItem("Non-Coding", "non_coding")
+        idx = self.interview_mode_combo.findData(self.config.get("interview_mode", "coding"))
+        if idx >= 0:
+            self.interview_mode_combo.setCurrentIndex(idx)
         mode_layout.addWidget(self.interview_mode_combo)
         row2.addLayout(mode_layout)
 
@@ -963,25 +1049,7 @@ class ConfigWindow(QWidget):
         self.mode_combo.addItems(["Test Mode", "Overlay Mode"])
         dmode_layout.addWidget(self.mode_combo)
         row2.addLayout(dmode_layout)
-        
-        # Language
-        lang_layout = QVBoxLayout()
-        lang_layout.setContentsMargins(0, 0, 0, 0)
-        lang_layout.setSpacing(6)
-        lang_lbl = QLabel("Language")
-        lang_lbl.setObjectName("Subtitle")
-        lang_layout.addWidget(lang_lbl)
-        self.lang_combo = ModernComboBox(self.theme)
-        langs = get_language_names()
-        self.lang_combo.addItems(langs)
-        saved_lang = self.config.get("language", "English")
-        if saved_lang in langs:
-            self.lang_combo.setCurrentText(saved_lang)
-        self.lang_combo.setEditable(True)
-        self.lang_combo.setInsertPolicy(QComboBox.NoInsert)
-        lang_layout.addWidget(self.lang_combo)
-        row2.addLayout(lang_layout)
-        
+
         card_layout.addLayout(row2)
 
         # 3. AI Provider Row
@@ -1024,6 +1092,45 @@ class ConfigWindow(QWidget):
         row3.addLayout(ap_layout)
 
         card_layout.addLayout(row3)
+
+        # Speech language (what Whisper listens for) & answer language
+        lang_row = QHBoxLayout()
+        lang_row.setContentsMargins(0, 0, 0, 0)
+        lang_row.setSpacing(12)
+        langs = get_language_names()
+
+        speech_layout = QVBoxLayout()
+        speech_layout.setContentsMargins(0, 0, 0, 0)
+        speech_layout.setSpacing(6)
+        speech_lbl = QLabel("Speech Language")
+        speech_lbl.setObjectName("Subtitle")
+        speech_layout.addWidget(speech_lbl)
+        self.speech_lang_combo = ModernComboBox(self.theme)
+        self.speech_lang_combo.addItem("Auto-detect", "Auto")
+        for name in langs:
+            self.speech_lang_combo.addItem(name, name)
+        idx = self.speech_lang_combo.findData(self.config.get("speech_language", "Auto"))
+        if idx >= 0:
+            self.speech_lang_combo.setCurrentIndex(idx)
+        speech_layout.addWidget(self.speech_lang_combo)
+        lang_row.addLayout(speech_layout)
+
+        lang_layout = QVBoxLayout()
+        lang_layout.setContentsMargins(0, 0, 0, 0)
+        lang_layout.setSpacing(6)
+        lang_lbl = QLabel("Answer Language")
+        lang_lbl.setObjectName("Subtitle")
+        lang_layout.addWidget(lang_lbl)
+        self.lang_combo = ModernComboBox(self.theme)
+        self.lang_combo.addItems(langs)
+        # Editable: the model can answer in any language, not only the listed ones
+        self.lang_combo.setEditable(True)
+        self.lang_combo.setInsertPolicy(QComboBox.NoInsert)
+        self.lang_combo.setCurrentText(self.config.get("language", "English"))
+        lang_layout.addWidget(self.lang_combo)
+        lang_row.addLayout(lang_layout)
+
+        card_layout.addLayout(lang_row)
 
         # 4. Topic
         lbl_topic = QLabel("Conversation Topic")
@@ -1075,7 +1182,11 @@ class ConfigWindow(QWidget):
         checkbox_grid.setVerticalSpacing(12)
 
         self.tray_toggle = QCheckBox("Minimize to tray on close")
-        self.tray_toggle.setChecked(self.config.get("minimize_to_tray", True))
+        has_tray = QSystemTrayIcon.isSystemTrayAvailable()
+        self.tray_toggle.setChecked(has_tray and self.config.get("minimize_to_tray", True))
+        self.tray_toggle.setEnabled(has_tray)
+        if not has_tray:
+            self.tray_toggle.setToolTip("No system tray on this desktop: closing this window quits the app.")
         self.tray_toggle.stateChanged.connect(self._on_tray_toggle)
         checkbox_grid.addWidget(self.tray_toggle, 0, 0)
 
@@ -1094,7 +1205,13 @@ class ConfigWindow(QWidget):
         card_layout.addStretch()
         card_layout.addLayout(checkbox_grid)
 
-        main_layout.addWidget(self.settings_card)
+        scroll = QScrollArea()
+        scroll.setWidget(self.settings_card)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        # Fit the card to the window width as before (wide combos shrink) and scroll only vertically
+        self.settings_card.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        main_layout.addWidget(scroll)
 
         # Action Buttons
         self.start_btn = ModernButton("Start Detection", self.theme, accent=True)
@@ -1120,6 +1237,17 @@ class ConfigWindow(QWidget):
              index = self.source_combo.findText(saved_source, Qt.MatchContains)
              if index >= 0:
                  self.source_combo.setCurrentIndex(index)
+
+        # Tall enough for every setting if the screen allows (80 px leave room for the title bar), centered.
+        # Nested layouts still hold the sizes from before the stylesheet applied, so recompute them first.
+        self.ensurePolished()
+        for layout in self.findChildren(QLayout):
+            layout.invalidate()
+        available = QApplication.primaryScreen().availableGeometry()
+        full_height = (self.minimumSizeHint().height() - scroll.minimumSizeHint().height()
+                       + self.settings_card.minimumSizeHint().height())
+        self.resize(520, min(full_height, available.height() - 80))
+        self.move(available.center() - self.rect().center())
 
     def apply_theme(self, theme):
         """Update theme for window and all modern widgets"""
@@ -1156,7 +1284,8 @@ class ConfigWindow(QWidget):
                 if resp.status_code == 200:
                     data = resp.json()
                     latest_tag = data.get("tag_name", "").lstrip("v")
-                    if latest_tag and latest_tag != APP_VERSION:
+                    latest = _version_tuple(latest_tag)
+                    if latest and latest > _version_tuple(APP_VERSION):
                         self.update_available.emit(latest_tag)
             except Exception as e:
                 print(f"[UpdateCheck] Error checking updates: {e}")
@@ -1190,9 +1319,9 @@ class ConfigWindow(QWidget):
         # Provider validation is done later in launch_mode when providers are instantiated
 
         if IS_LINUX:
-            # Linux: set as default source via pactl, use default device
+            # Linux: set as default source via pactl (restored when the session ends), use default device
             try:
-                subprocess.run(['pactl', 'set-default-source', source_name], check=True)
+                set_default_source(source_name)
             except Exception as e:
                 QMessageBox.warning(self, "Error", f"Failed to set audio source:\n{e}")
                 return None
@@ -1210,16 +1339,12 @@ class ConfigWindow(QWidget):
         return source_name, device_index, sample_rate
 
     def launch_mode(self):
-        config = self.get_device_config()
-        if not config:
-            return
-
-        source_name, device_index, sample_rate = config
         mode = self.mode_combo.currentIndex()
-        language = self.lang_combo.currentText()
+        language = self.lang_combo.currentText().strip() or "English"
+        speech_language = self.speech_lang_combo.currentData()
         topic = self.topic_input.text().strip()
         whisper_prompt = self.whisper_input.text().strip()
-        interview_mode = self.interview_mode_combo.currentText().lower().replace("-", "_")
+        interview_mode = self.interview_mode_combo.currentData()
         show_all_transcriptions = self.show_transcriptions_toggle.isChecked()
         auto_correct = self.auto_correct_toggle.isChecked()
         check_updates = self.check_updates_toggle.isChecked()
@@ -1238,6 +1363,7 @@ class ConfigWindow(QWidget):
         ap_key = self.ap_combo.currentData()
         self.config.update({
             "language": language,
+            "speech_language": speech_language,
             "topic": topic,
             "whisper_prompt": whisper_prompt,
             "source_name": self.source_combo.currentText(),
@@ -1263,40 +1389,49 @@ class ConfigWindow(QWidget):
             ModernDialog("Provider Error", f"Answer provider error:\n{e}", self.theme, self).exec_()
             return
 
-        self.hide()
+        self.stop_session()  # one session at a time
+        config = self.get_device_config()
+        if not config:
+            return
+        source_name, device_index, sample_rate = config
+
+        if self.tray_toggle.isChecked():
+            self.hide()
+        else:
+            self.showMinimized()  # no tray icon could bring it back
 
         if mode == 0:
             # Test Mode
-            self.test_window = TestModeWindow(
+            self.session = TestModeWindow(
                 device_index, sample_rate, self, language, topic,
                 self.config.get("theme", "dark"), whisper_prompt, tp, ap,
                 context_prompt=context_prompt, interview_mode=interview_mode,
                 show_all_transcriptions=show_all_transcriptions,
-                auto_correct=auto_correct
+                auto_correct=auto_correct, speech_language=speech_language
             )
-            self.test_window.show()
         else:
             # Overlay Mode
-            self.overlay_window = OverlayWindow(
+            self.session = OverlayWindow(
                 device_index, sample_rate, self, language, topic,
                 self.config, tp, ap, context_prompt=context_prompt,
                 interview_mode=interview_mode, auto_correct=auto_correct
             )
-            self.overlay_window.show()
+        self.session.show()
 
     def upload_resume(self):
         """Open file dialog to upload resume (PDF, DOCX, TXT)."""
         file_path, _ = QFileDialog.getOpenFileName(
             self, "Upload Resume",
             str(Path.home()),
-            "Documents (*.pdf *.docx *.doc *.txt);;All Files (*)"
+            "Documents (*.pdf *.docx *.txt);;All Files (*)"
         )
         if not file_path:
             return
 
-        resume_text = parse_resume(file_path)
-        if resume_text.startswith("Error:") or resume_text.startswith("Unsupported"):
-            ModernDialog("Resume Error", resume_text, self.theme, self).exec_()
+        try:
+            resume_text = parse_resume(file_path)
+        except ValueError as e:
+            ModernDialog("Resume Error", str(e), self.theme, self).exec_()
             return
 
         self.user_context["resume_text"] = resume_text
@@ -1312,7 +1447,7 @@ class ConfigWindow(QWidget):
 
     def show_config(self):
         """Return to configuration"""
-        self.show()
+        self.showNormal()  # also undoes the minimize from launch_mode
         self.raise_()
         self.activateWindow()
 
@@ -1354,6 +1489,10 @@ class ConfigWindow(QWidget):
         overlay_action.triggered.connect(lambda: self._tray_launch(1))
         tray_menu.addAction(overlay_action)
 
+        stop_action = QAction("Stop Session", self)
+        stop_action.triggered.connect(self.stop_session)
+        tray_menu.addAction(stop_action)
+
         tray_menu.addSeparator()
 
         history_action = QAction("History", self)
@@ -1369,7 +1508,7 @@ class ConfigWindow(QWidget):
         self.tray_icon.setContextMenu(tray_menu)
         self.tray_icon.activated.connect(self._tray_activated)
         # Only show tray icon if enabled in settings
-        if self.config.get("minimize_to_tray", True):
+        if self.tray_toggle.isChecked():
             self.tray_icon.show()
 
         # Set app icon too
@@ -1387,6 +1526,19 @@ class ConfigWindow(QWidget):
         """Launch detection from tray menu"""
         self.mode_combo.setCurrentIndex(mode_index)
         self.launch_mode()
+
+    def stop_session(self):
+        """End the running session, if any."""
+        if self.session:
+            self.session.close()
+
+    def session_ended(self, window):
+        """Called from a session window's closeEvent."""
+        # Keep a reference: dropping a window's last one inside its own closeEvent can crash PyQt
+        self._ended_session = window
+        self.session = None
+        restore_default_source()
+        self.show_config()
 
     def _quit_app(self):
         """Actually quit the application"""
@@ -1410,7 +1562,7 @@ class ConfigWindow(QWidget):
         if self._force_quit:
             event.accept()
             return
-        if self.config.get("minimize_to_tray", True):
+        if self.tray_toggle.isChecked():
             event.ignore()
             self.hide()
             self.tray_icon.showMessage(
@@ -1436,12 +1588,13 @@ class ConfigWindow(QWidget):
 class TestModeWindow(QMainWindow):
     """Test Mode — standard window with log, live transcript, and answers"""
 
-    def __init__(self, device_index, sample_rate, config_window, language="English", topic="", theme="dark", whisper_prompt="", transcription_provider=None, answer_provider=None, context_prompt="", interview_mode="coding", show_all_transcriptions=True, auto_correct=True):
+    def __init__(self, device_index, sample_rate, config_window, language="English", topic="", theme="dark", whisper_prompt="", transcription_provider=None, answer_provider=None, context_prompt="", interview_mode="coding", show_all_transcriptions=True, auto_correct=True, speech_language="Auto"):
         super().__init__()
         self.config_window = config_window
         self.device_index = device_index
         self.sample_rate = sample_rate
         self.language = language
+        self.speech_language = speech_language
         self.topic = topic
         self.theme = theme
         self.whisper_prompt = whisper_prompt
@@ -1587,7 +1740,7 @@ class TestModeWindow(QMainWindow):
             }}
             QPushButton:hover {{ background-color: #d32f2f; }}
         """)
-        self.stop_btn.clicked.connect(self.stop_and_return)
+        self.stop_btn.clicked.connect(self.close)
         btn_row.addWidget(self.stop_btn)
 
         layout.addLayout(btn_row)
@@ -1693,24 +1846,11 @@ class TestModeWindow(QMainWindow):
             if is_image_black(img):
                 self.log_message("⚠️ Captured screen is black (Wayland detected). Please switch your session to X11 (Xorg) at the login screen.", "error")
 
-            self.log_message(f"Screenshot region captured ({img.size[0]}x{img.size[1]}). Analyzing...", "success")
+            if _start_screen_analysis(self, provider, img):
+                self.log_message(f"Screenshot region captured ({img.size[0]}x{img.size[1]}). Analyzing...", "success")
 
-            # Clean thread handling via QThread
-            self.analysis_thread = QThread()
-            self.analysis_worker = ScreenAnalysisWorker(
-                provider=provider,
-                img=img,
-                language=self.language,
-                mode=self.interview_mode,
-                topic=self.topic
-            )
-            self.analysis_worker.moveToThread(self.analysis_thread)
-            self.analysis_worker.sig_start.connect(self.on_answer_start, Qt.QueuedConnection)
-            self.analysis_worker.sig_token.connect(self.on_answer_token, Qt.QueuedConnection)
-            self.analysis_worker.sig_done.connect(self.on_answer_done, Qt.QueuedConnection)
-            self.analysis_worker.sig_done.connect(self.analysis_thread.quit, Qt.QueuedConnection)
-            self.analysis_thread.started.connect(self.analysis_worker.run)
-            self.analysis_thread.start()
+        self.selector = ScreenSelector(on_captured)
+        self.selector.show()
 
     def on_worker_stopped(self, status):
         if status == "error":
@@ -1733,7 +1873,8 @@ class TestModeWindow(QMainWindow):
             self.device_index, signals, self.sample_rate, self.language,
             self.topic, self.whisper_prompt, self.transcription_provider,
             self.answer_provider, context_prompt=self.context_prompt,
-            mode=self.interview_mode, auto_correct=self.auto_correct
+            mode=self.interview_mode, auto_correct=self.auto_correct,
+            speech_language=self.speech_language
         )
         self.worker_thread = threading.Thread(target=self.worker.run, daemon=True)
         self.worker_thread.start()
@@ -1741,26 +1882,27 @@ class TestModeWindow(QMainWindow):
         if self.interview_mode == "coding" and screen_capture.is_available():
             self.log_message("📸 Screen capture available — click 'Capture Screen' or double-press F6", "info")
 
-    def stop_and_return(self):
-        """Stop and return to configuration"""
-        if self.worker:
-            self.worker.stop()
-            self.worker = None
-        self.status_label.setText("Stopped")
-        self.status_label.setStyleSheet("color: #f44336; font-size: 14px; font-weight: bold;")
-        self.close()
-        self.config_window.show_config()
-
     def closeEvent(self, event):
         if self.worker:
             self.worker.stop()
-        self.config_window.show_config()
+        self.config_window.session_ended(self)
         event.accept()
 
 
 # ═══════════════════════════════════════════════════════════════
 # Window 3: Overlay Mode (Stealth Fullscreen)
 # ═══════════════════════════════════════════════════════════════
+
+def _overlay_rect(geometry):
+    """The saved overlay area as a QRect, or None if it is malformed, smaller than 100x100 or on no screen."""
+    try:
+        rect = QRect(*geometry)
+    except TypeError:
+        return None
+    if rect.width() < 100 or rect.height() < 100 or not QApplication.screenAt(rect.center()):
+        return None
+    return rect
+
 
 class OverlayWindow(QWidget):
     """Overlay Mode — transparent fullscreen window with stealth features"""
@@ -1810,7 +1952,12 @@ class OverlayWindow(QWidget):
 
         self.init_ui()
         self.setup_stealth()
-        self.setup_hotkeys()
+        if not self.setup_hotkeys():
+            self.log_message(
+                "Global hotkeys are off: this app cannot read the keyboard. On Linux, add your user to the "
+                "input group (sudo usermod -aG input $USER; every program you run can then read the keyboard) "
+                "and log in again. To stop this session, choose Stop Session in the tray menu, or close the "
+                "settings window if there is no tray icon.", "error")
 
         self._poll_timer = QTimer()
         self._poll_timer.timeout.connect(self._poll_hotkey_action)
@@ -1827,9 +1974,9 @@ class OverlayWindow(QWidget):
         self.setWindowOpacity(self.overlay_opacity)
         self.setWindowTitle("")
 
-        geometry = self.config.get("overlay_geometry")
-        if geometry:
-            self.setGeometry(QRect(*geometry))
+        rect = _overlay_rect(self.config.get("overlay_geometry"))
+        if rect:
+            self.setGeometry(rect)
         else:
             screen = QApplication.primaryScreen()
             if screen:
@@ -1863,6 +2010,7 @@ class OverlayWindow(QWidget):
                 padding: 4px 10px;
             }
         """)
+        self.transcript_label.setTextFormat(Qt.PlainText)
         self.transcript_label.setWordWrap(True)
         self.transcript_label.setMaximumHeight(30)
         layout.insertWidget(0, self.transcript_label)
@@ -1903,8 +2051,9 @@ class OverlayWindow(QWidget):
             print(f"[Stealth] macOS stealth error: {e}")
 
     def setup_hotkeys(self):
+        """Start the global hotkey listener. Returns False when hotkeys are unavailable."""
         if not (EVDEV_AVAILABLE or PYNPUT_AVAILABLE):
-            return
+            return False
         self.hotkey_manager = HotkeyManager()
         self.hotkey_manager.on_double_f1 = lambda: self._action_queue.put('hide')
         self.hotkey_manager.on_double_f2 = lambda: self._action_queue.put('show')
@@ -1918,7 +2067,7 @@ class OverlayWindow(QWidget):
         self.hotkey_manager.on_double_f10 = lambda: self._action_queue.put('font_down')
         self.hotkey_manager.on_double_f11 = lambda: self._action_queue.put('scroll_up')
         self.hotkey_manager.on_double_f12 = lambda: self._action_queue.put('scroll_down')
-        self.hotkey_manager.start()
+        return self.hotkey_manager.start()
 
     def _poll_hotkey_action(self):
         while not self._action_queue.empty():
@@ -2069,22 +2218,7 @@ class OverlayWindow(QWidget):
                     'Please switch your session to Xorg (X11) at the login screen.</div>'
                 )
 
-            # Use QThread for thread safety
-            self.analysis_thread = QThread()
-            self.analysis_worker = ScreenAnalysisWorker(
-                provider=provider,
-                img=img,
-                language=self.language,
-                mode=self.interview_mode,
-                topic=self.topic
-            )
-            self.analysis_worker.moveToThread(self.analysis_thread)
-            self.analysis_worker.sig_start.connect(self.on_answer_start, Qt.QueuedConnection)
-            self.analysis_worker.sig_token.connect(self.on_answer_token, Qt.QueuedConnection)
-            self.analysis_worker.sig_done.connect(self.on_answer_done, Qt.QueuedConnection)
-            self.analysis_worker.sig_done.connect(self.analysis_thread.quit, Qt.QueuedConnection)
-            self.analysis_thread.started.connect(self.analysis_worker.run)
-            self.analysis_thread.start()
+            _start_screen_analysis(self, provider, img)
 
         self.selector = ScreenSelector(on_captured)
         self.selector.show()
@@ -2102,7 +2236,7 @@ class OverlayWindow(QWidget):
         if self.is_silent:
             return
         prefix = "❓ " if is_question else "🎤 "
-        self.transcript_label.setText(f"{prefix}{esc(text)}")
+        self.transcript_label.setText(f"{prefix}{text}")
         self._transcript_timer.stop()
         self._transcript_timer.start(5000)
 
@@ -2173,7 +2307,8 @@ class OverlayWindow(QWidget):
             self.topic, self.config.get("whisper_prompt", ""),
             self.transcription_provider, self.answer_provider,
             context_prompt=self.context_prompt, mode=self.interview_mode,
-            auto_correct=self.auto_correct
+            auto_correct=self.auto_correct,
+            speech_language=self.config.get("speech_language", "Auto")
         )
         self.worker_thread = threading.Thread(target=self.worker.run, daemon=True)
         self.worker_thread.start()
@@ -2183,23 +2318,17 @@ class OverlayWindow(QWidget):
             self.worker.stop()
             self.worker = None
 
-    def close_and_return(self):
-        self.stop_detection()
-        if self.hotkey_manager:
-            self.hotkey_manager.stop()
-        self.close()
-        self.config_window.show_config()
-
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Escape:
-            self.close_and_return()
+            self.close()
         super().keyPressEvent(event)
 
     def closeEvent(self, event):
         self.stop_detection()
+        self._poll_timer.stop()
         if self.hotkey_manager:
             self.hotkey_manager.stop()
-        self.config_window.show_config()
+        self.config_window.session_ended(self)
         event.accept()
 
 
@@ -2294,20 +2423,27 @@ class HistoryWindow(QDialog):
 
     def load_history(self):
         """Load history from JSONL file with backward compatibility for legacy JSON array."""
-        self.all_entries = []
+        lines = []
         try:
             if HISTORY_FILE.exists():
                 content = HISTORY_FILE.read_text(encoding='utf-8').strip()
-                if content:
-                    if content.startswith('['):
-                        self.all_entries = json.loads(content)
-                    else:
-                        for line in content.splitlines():
-                            if line.strip():
-                                self.all_entries.append(json.loads(line))
+                # The legacy format is one JSON array: read it as one line
+                lines = [content] if content.startswith('[') else content.splitlines()
         except Exception as e:
             print(f"[History] Warning loading history: {e}")
+        items = []
+        for line in lines:
+            if line.strip():
+                try:
+                    parsed = json.loads(line)
+                except ValueError:
+                    parsed = None
+                items.extend(parsed if isinstance(parsed, list) else [parsed])
+        self.all_entries = [item for item in items if isinstance(item, dict)]
         self.display_entries(self.all_entries)
+        skipped = len(items) - len(self.all_entries)
+        if skipped:
+            self.count_label.setText(f"{len(self.all_entries)} entries, {skipped} unreadable lines skipped")
 
     def display_entries(self, entries):
         """Display a list of history entries"""
@@ -2467,6 +2603,8 @@ def main():
     app.setStyle('Fusion')
     apply_theme_palette(app, theme)
 
+    # Puts the default audio source back if the app quits during a session
+    app.aboutToQuit.connect(restore_default_source)
     window = ConfigWindow()
     window.show()
 

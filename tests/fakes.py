@@ -92,6 +92,7 @@ def make_worker(**kwargs):
 def run_isolated(code, timeout=60):
     """Run `code` in a fresh interpreter. Use it for bugs that abort the whole process."""
     return subprocess.run(
-        [sys.executable, "-c", textwrap.dedent(code)],
-        cwd=REPO_ROOT, env=os.environ.copy(), capture_output=True, text=True, timeout=timeout,
+        [sys.executable, "-c", textwrap.dedent(code)], cwd=REPO_ROOT,
+        env={**os.environ, "PYTHONPATH": str(REPO_ROOT / "tests" / "stubs")},
+        capture_output=True, text=True, timeout=timeout,
     )

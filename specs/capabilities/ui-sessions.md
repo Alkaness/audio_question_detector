@@ -1,0 +1,55 @@
+# Windows, sessions, tray and hotkeys
+
+The settings window starts a session in Test Mode (a normal window) or Overlay Mode (a frameless, click-through window controlled by global hotkeys). The tray menu and the history window are reachable from the settings window.
+Code: `ConfigWindow`, `TestModeWindow`, `OverlayWindow`, `HotkeyManager` and `HistoryWindow` in `audio_detector_gui.py`.
+
+## Requirements
+
+### UI-001 Double-press hotkeys
+WHEN the same function key is pressed twice within 0.4 s, THE overlay SHALL run that key's action: F1 hide, F2 show, F3 quit, F4 copy the last answer, F5 toggle click-through, F6 capture the screen, F7 and F8 opacity up and down, F9 and F10 font size up and down, F11 and F12 scroll up and down. A single press, or two presses further apart, SHALL do nothing.
+Verify: test
+
+### UI-002 Clear history
+WHEN the user clicks "Clear All History", THE history window SHALL ask for confirmation in a dialog; WHEN the user confirms, it SHALL empty the history file and show 0 entries, and WHEN the user cancels, it SHALL keep the history.
+Verify: test
+
+### UI-003 Speech and answer language settings
+THE settings window SHALL offer a Speech Language list with Auto-detect followed by every registry language, and an Answer Language field that lists the registry languages and also accepts a typed name. WHEN a session starts, THE settings window SHALL save both choices (`speech_language` and `language`) and pass them to the session, and SHALL show them again the next time it opens.
+Verify: test
+
+### UI-004 One session at a time
+WHEN a session starts while another session runs, THE settings window SHALL end the running session first. THE tray menu SHALL offer Stop Session, which ends the running session. WHEN a session ends, its window SHALL stop audio capture and hotkey listening, and THE settings window SHALL show again.
+Verify: test
+
+### UI-005 Without a tray icon
+WHERE no system tray is available, THE "Minimize to tray on close" option SHALL be unchecked and disabled. WHERE the tray icon is not shown (no system tray, or the option is off), closing the settings window SHALL quit the app, and starting a session SHALL minimize the settings window instead of hiding it.
+Verify: test
+
+### UI-006 Hotkeys unavailable
+IF the overlay cannot listen to global hotkeys (no hotkey library is installed, or on Linux no keyboard can be read), THEN THE overlay SHALL show a notice that says the hotkeys are off, how to turn them on under Linux (membership of the `input` group, which lets every program of that user read the keyboard), and how to stop the session.
+Verify: test
+
+### UI-007 Unplugged keyboard
+IF reading a keyboard fails because it was unplugged, THEN THE hotkey listener SHALL stop reading that keyboard and keep listening to the others.
+Known gap: a keyboard plugged in during a session is used from the next session on.
+Verify: test
+
+### UI-008 Interview type is remembered
+WHEN a session starts, THE settings window SHALL save the chosen interview type, and WHEN the settings window opens, it SHALL show the saved type.
+Verify: test
+
+### UI-009 Update check
+WHERE update checks are on, WHEN the settings window opens, THE app SHALL offer an update only if the tag of the latest GitHub release is a higher version number than the running app. Tags that are not version numbers SHALL NOT prompt.
+Verify: test
+
+### UI-010 Transcript line shows plain text
+WHEN the overlay shows the latest transcription, THE overlay SHALL show the text as transcribed: characters such as `'`, `&` and `<` SHALL appear as themselves, and markup SHALL NOT be interpreted.
+Verify: test
+
+### UI-011 Overlay area
+WHEN the user selects the overlay area, THE app SHALL save it in screen coordinates. IF the selection is smaller than 100×100 px, THEN THE app SHALL ignore it and let the user select again. WHEN the overlay starts, IF the saved area is malformed, smaller than 100×100 px, or its center is on no screen, THEN THE overlay SHALL cover the primary screen.
+Verify: test
+
+### UI-012 Small screens
+WHEN the settings window opens, it SHALL fit within the available area of the primary screen and, if that area is tall enough, show all settings without scrolling. THE settings SHALL scroll when they do not fit.
+Verify: test

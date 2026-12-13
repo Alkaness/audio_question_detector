@@ -8,9 +8,9 @@
 
 <p align="center">
   <a href="https://github.com/Alkaness/audio_question_detector/actions"><img src="https://img.shields.io/github/actions/workflow/status/Alkaness/audio_question_detector/ci.yml?branch=main&label=CI&logo=github" alt="CI"></a>
-  <img src="https://img.shields.io/badge/version-1.3.0-blue?logo=github" alt="Version 1.3.0">
+  <img src="https://img.shields.io/badge/version-2.0.0-blue?logo=github" alt="Version 2.0.0">
   <a href="https://github.com/Alkaness/audio_question_detector/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License"></a>
-  <img src="https://img.shields.io/badge/python-3.9+-blue?logo=python&logoColor=white" alt="Python 3.9+">
+  <img src="https://img.shields.io/badge/python-3.10+-blue?logo=python&logoColor=white" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-lightgrey" alt="Platform">
   <img src="https://img.shields.io/badge/AI-Groq%20LLaMA%203.3-orange?logo=meta" alt="AI">
 </p>
@@ -32,14 +32,14 @@
 - **Resume & Job Description context** — upload your resume and paste the JD for personalized, tailored answers
 - **Live transcript panel** — see all transcribed speech in real-time, not just questions
 - **Stealth overlay** — transparent fullscreen overlay, invisible to screen capture on Windows and macOS
-- **52 answer languages** — comprehensive Whisper language support with question-word detection
+- **55 languages** — separate speech and answer languages, Whisper auto-detect, and question-word detection
 - **Coding / Non-Coding interview modes** — optimized prompts and features for each interview type
 - **Topic context** — configurable domain for more relevant answers
 - **Custom Whisper prompt** — keywords to improve transcription accuracy
 - **Conversation memory** — maintains last 10 Q&A pairs for contextual follow-ups
 - **Clipboard integration** — copy the last answer with a hotkey
 - **Adjustable overlay font & opacity** — resize text and control transparency on the fly
-- **Searchable answer history** — JSON-backed history panel with full-text search and Markdown export
+- **Searchable answer history** — JSON Lines history file with full-text search and Markdown export
 - **Persistent settings** — remembers preferences across restarts
 - **Dark / Light themes** — Apple-inspired UI
 - **Process name masking** — stealth process name for enhanced privacy
@@ -74,13 +74,13 @@ graph LR
     CFG -->|"Start"| OVER["Overlay Mode<br/>(stealth fullscreen)"]
     CFG -->|"History"| HIST["History Viewer"]
     TEST -->|"Stop"| CFG
-    OVER -->|"Escape / F3×2"| CFG
+    OVER -->|"Escape / tray Stop Session"| CFG
     HIST -->|"Close"| CFG
 ```
 
 | Window | Purpose |
 |--------|---------|
-| **ConfigWindow** | Select audio source, language, topic, whisper prompt, theme. Entry point. |
+| **ConfigWindow** | Select audio source, providers, speech and answer language, topic, whisper prompt, theme. Entry point. |
 | **TestModeWindow** | Standard window showing live log + Q&A. For debugging and development. |
 | **OverlayWindow** | Transparent always-on-top window. Invisible to screen capture (Win/Mac). Controlled entirely via hotkeys. |
 | **HistoryWindow** | Browse and search all past Q&A entries. |
@@ -102,7 +102,7 @@ Each platform-specific concern is handled by a dedicated abstraction:
 | `audio_detector_gui.py` | Main application — all windows, worker, hotkey manager |
 | `screen_capture.py` | Screen capture module — mss-based capture + vision LLM analysis |
 | `context_manager.py` | Resume/JD parser and context prompt builder |
-| `languages.py` | 52-language registry with question word detection |
+| `languages.py` | 55-language registry with question word detection |
 | `modern_widgets.py` | Custom themed Qt widgets (ModernCard, ModernButton, ModernToggle, etc.) |
 | `styles.py` | Color palette, QSS stylesheet generator, QPalette theme applicator |
 | `providers/` | Modular AI provider backends (Groq, OpenAI, Ollama) |
@@ -111,6 +111,8 @@ Each platform-specific concern is handled by a dedicated abstraction:
 | `launch.bat` | Windows launcher |
 | `requirements.txt` | Python dependencies with platform-conditional entries |
 | `.env` | API keys (not committed to git) |
+| `specs/` | Requirements, change proposals and the spec-driven workflow |
+| `tests/` | pytest suite; runs offscreen with fake providers |
 
 ### Processing Pipeline Detail
 
@@ -137,7 +139,7 @@ Each platform-specific concern is handled by a dedicated abstraction:
 
 ### Prerequisites
 
-- **Python 3.9+**
+- **Python 3.10+**
 - **Groq API key** — [Get one](https://console.groq.com/keys)
 
 ### Installation
@@ -175,6 +177,8 @@ sudo apt-get install python3-pyqt5 pulseaudio-utils
 sudo usermod -aG input $USER   # Required for global hotkeys
 # Log out and back in for group changes to take effect
 ```
+
+> **Security:** members of the `input` group can read every key press, including passwords, from any program they run. Without the group, the overlay says that its hotkeys are off; end the session with **Stop Session** in the tray menu.
 </details>
 
 <details>
@@ -202,7 +206,8 @@ If unavailable, install [VB-Audio Virtual Cable](https://vb-audio.com/Cable/).
 | **Audio Source** | System audio monitor or microphone |
 | **Interview Type** | Coding (enables screen capture) or Non-Coding |
 | **Display Mode** | Test Mode (windowed) or Overlay Mode (transparent fullscreen) |
-| **Language** | Answer language — 52 options with type-to-filter |
+| **Speech Language** | Language the speakers use, for transcription. **Auto-detect** lets Whisper decide |
+| **Answer Language** | Language of the answers — 55 options with type-to-filter, or type any language name |
 | **Topic** | Context topic for better answers (e.g. "React interview", "System design") |
 | **Whisper Prompt** | Keywords to improve transcription accuracy |
 | **Resume Upload** | Upload PDF/DOCX/TXT resume for personalized answers |
@@ -221,6 +226,7 @@ All hotkeys require **double-press** within 400ms:
 | `F2` ×2 | Restore overlay |
 | `F3` ×2 | Quit application |
 | `F4` ×2 | Copy last answer to clipboard |
+| `F5` ×2 | Toggle click-through (when off, the overlay takes clicks and keys) |
 | `F6` ×2 | Capture screen (coding mode) |
 | `F7` ×2 | Increase overlay opacity |
 | `F8` ×2 | Decrease overlay opacity |
@@ -228,7 +234,11 @@ All hotkeys require **double-press** within 400ms:
 | `F10` ×2 | Decrease font size |
 | `F11` ×2 | Scroll overlay up |
 | `F12` ×2 | Scroll overlay down |
-| `Escape` | Close overlay, return to Settings |
+| `Escape` | Close overlay, return to Settings (only when click-through is off) |
+
+**Stop Session** in the tray menu also closes the overlay and returns to Settings.
+
+> **Note:** the focused app receives the hotkeys too. In a browser, a double `F5` reloads the page, which can drop a web call. Configurable hotkeys are proposed in `specs/changes/0007-ux-backlog.md`.
 
 ## Screen Sharing Privacy
 
@@ -250,11 +260,13 @@ Output:
 - **Windows**: `dist/AudioQuestionDetector.exe`
 - **macOS**: `dist/AudioQuestionDetector.app`
 
+The packaged app looks for `.env` in the folder it is started from and the folders above it. Start it from the folder that holds `.env`, or set `GROQ_API_KEY` or `OPENAI_API_KEY` in its environment. A macOS app started from Finder or the Dock gets neither, so start the binary in `AudioQuestionDetector.app/Contents/MacOS/` from Terminal.
+
 ## Answer History
 
-All Q&A pairs are saved automatically to `~/.audio_detector_history.json`.
+All Q&A pairs are saved automatically to `~/.audio_detector_history.json`, one JSON object per line. On Linux and macOS, only your user can read the file.
 
-Access via **View History** in Settings:
+Access via **History** in Settings or the tray menu:
 - Full-text search across questions and answers
 - Clear all history
 - Timestamps, language, and topic metadata per entry
@@ -263,9 +275,11 @@ Access via **View History** in Settings:
 
 1. Fork the repository
 2. Create your feature branch (`git checkout -b feature/my-feature`)
-3. Commit your changes (`git commit -m 'Add my feature'`)
-4. Push to the branch (`git push origin feature/my-feature`)
-5. Open a Pull Request
+3. For a behavior change, write a proposal first, as `specs/README.md` describes
+4. Install the dev tools and run the tests: `pip install -r requirements-dev.txt && python -m pytest -q`
+5. Commit your changes (`git commit -m 'Add my feature'`)
+6. Push to the branch (`git push origin feature/my-feature`)
+7. Open a Pull Request
 
 ## Terms of Use
 

@@ -30,7 +30,7 @@ Backlog from the repository review on 2026-10-21. The items are independent. The
   - On Linux, every ALSA monitor is named "System Audio (Monitor)" and every ALSA input "Microphone" (`:713-723`).
   - The settings save the display name (`:1369`) and select it again with `Qt.MatchContains` (`:1237`). With two microphones, the first one is always selected.
 - **Test Mode does not fit 768 px screens.** The window opens at (100, 100) with a size of 950×750 (`:1615`), so its bottom edge is below the screen.
-- **Provider names are cut off.** At the default width of 520 px, the two-column grid shows "Groq (LLaMA 3.3 + Whis" (`providers/__init__.py:18-20`).
+- **Provider names were cut off** in the two-column grid at the default width of 520 px. 0010 shortened them, and now every provider and language name fits. UI-019 keeps it that way and needs only a test.
 
 ## Requirement deltas
 

@@ -28,3 +28,7 @@ Verify: test
 ### ANS-006 Interview type in the prompt
 WHERE the interview type is Coding, THE answer prompt SHALL allow a code example; WHERE it is Non-Coding, THE prompt SHALL NOT mention code.
 Verify: test
+
+### ANS-007 Empty answers
+IF the answer provider finishes without any text, THEN THE worker SHALL treat the answer as failed, as in ANS-005, and SHALL log that the model returned an empty answer.
+Verify: test

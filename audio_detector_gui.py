@@ -36,7 +36,7 @@ from styles import COLORS, get_stylesheet, apply_theme_palette
 from modern_widgets import (ModernButton, ModernInput, ModernToggle, ModernCard,
                             ModernComboBox, ModernDialog, ModernConfirmDialog)
 from languages import get_language_names, get_whisper_code, looks_like_question, question_cues
-from context_manager import (load_context, save_context, parse_resume, write_json_atomic,
+from context_manager import (load_context, save_context, parse_resume, write_json_atomic, keep_unreadable,
                              build_context_prompt, get_resume_summary, get_jd_summary)
 import screen_capture
 
@@ -127,6 +127,7 @@ def load_config():
         "minimize_to_tray": True,
         "transcription_provider": "groq",
         "answer_provider": "groq",
+        "models": {},  # {provider: {use: model ID}}, edited by hand as the README describes
         "overlay_geometry": None,  # None = fullscreen
         "source_name": None,
         "interview_mode": "coding",  # "coding" or "non_coding"
@@ -142,6 +143,7 @@ def load_config():
             defaults.update(saved)
     except Exception as e:
         print(f"[Config] Warning loading config: {e}")
+        keep_unreadable(CONFIG_FILE)
     return defaults
 
 
@@ -403,6 +405,8 @@ class AudioDetectorWorker:
             for token in self.answer_provider.answer_stream(messages):
                 full_answer += token
                 self.signals.answer_token.emit(token)
+            if not full_answer.strip():
+                raise RuntimeError("The model returned an empty answer.")
         except Exception as e:
             # Finish the answer block, but keep the failed exchange out of history and memory
             self._log_error(f"Answer generation error: {e}")
@@ -1379,12 +1383,12 @@ class ConfigWindow(QWidget):
 
         # Create provider instances
         try:
-            tp = get_provider(tp_key, api_key=API_KEYS.get(tp_key))
+            tp = get_provider(tp_key, api_key=API_KEYS.get(tp_key), models=self.config["models"].get(tp_key))
         except Exception as e:
             ModernDialog("Provider Error", f"Transcription provider error:\n{e}", self.theme, self).exec_()
             return
         try:
-            ap = get_provider(ap_key, api_key=API_KEYS.get(ap_key))
+            ap = get_provider(ap_key, api_key=API_KEYS.get(ap_key), models=self.config["models"].get(ap_key))
         except Exception as e:
             ModernDialog("Provider Error", f"Answer provider error:\n{e}", self.theme, self).exec_()
             return

@@ -36,3 +36,7 @@ Verify: test
 ### PER-006 Unreadable history lines
 WHEN the history window loads the history, THE window SHALL skip every line that is not a JSON object, show the other entries, and say how many lines it skipped.
 Verify: test
+
+### PER-009 Unreadable files are kept
+IF the settings or the context file exists but is unreadable, for example because of a typo, THEN THE app SHALL keep it under its name plus `.bak` before it continues with the defaults. Later saves SHALL NOT change that copy. It SHALL be private as in PER-005, and it replaces an older copy.
+Verify: test

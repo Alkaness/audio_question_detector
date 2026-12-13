@@ -2,7 +2,7 @@
   <h1 align="center">Audio Question Detector</h1>
   <p align="center">
     Real-time audio question detection with AI-powered answers.<br>
-    Captures system audio, detects questions via Whisper, and generates instant answers using LLaMA 3.3.
+    Captures system audio, detects questions via Whisper, and generates instant answers using a large language model.
   </p>
 </p>
 
@@ -12,7 +12,7 @@
   <a href="https://github.com/Alkaness/audio_question_detector/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/python-3.10+-blue?logo=python&logoColor=white" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-lightgrey" alt="Platform">
-  <img src="https://img.shields.io/badge/AI-Groq%20LLaMA%203.3-orange?logo=meta" alt="AI">
+  <img src="https://img.shields.io/badge/AI-Groq%20%7C%20OpenAI%20%7C%20Ollama-orange" alt="AI">
 </p>
 
 ---
@@ -27,7 +27,7 @@
 
 - **Real-time audio capture** — system audio monitor or microphone input
 - **WebRTC VAD** — ML-based voice activity detection with RMS fallback
-- **AI-powered answers** — Groq Whisper transcription + LLaMA 3.3 70B generation
+- **AI-powered answers** — Groq Whisper transcription + GPT-OSS 120B generation
 - **Screen capture for coding interviews** — capture LeetCode/HackerRank problems and get AI-analyzed solutions with pseudocode, complexity analysis, and edge cases
 - **Resume & Job Description context** — upload your resume and paste the JD for personalized, tailored answers
 - **Live transcript panel** — see all transcribed speech in real-time, not just questions
@@ -43,7 +43,7 @@
 - **Persistent settings** — remembers preferences across restarts
 - **Dark / Light themes** — Apple-inspired UI
 - **Process name masking** — stealth process name for enhanced privacy
-- **Multi-provider support** — Groq, OpenAI (GPT-4o), and Ollama (local models)
+- **Multi-provider support** — Groq, OpenAI, and Ollama (local models), with [configurable models](#models)
 - **Auto-update checker** — notifies of new GitHub releases
 
 ## Architecture
@@ -58,7 +58,7 @@ graph LR
     CAP --> VAD["Speech Detection<br/>(WebRTC VAD)"]
     VAD --> STT["Speech-to-Text<br/>(Groq Whisper)"]
     STT --> DET{"Is it a<br/>question?"}
-    DET -->|Yes| LLM["Generate Answer<br/>(Groq LLaMA 3.3)"]
+    DET -->|Yes| LLM["Generate Answer<br/>(Groq GPT-OSS)"]
     DET -->|No| SKIP["Skip"]
     LLM --> DISP["Display in<br/>Overlay / Window"]
     LLM --> HIST["Save to<br/>History"]
@@ -107,8 +107,8 @@ Each platform-specific concern is handled by a dedicated abstraction:
 | `styles.py` | Color palette, QSS stylesheet generator, QPalette theme applicator |
 | `providers/` | Modular AI provider backends (Groq, OpenAI, Ollama) |
 | `build.py` | PyInstaller build script, auto-detects platform |
-| `launch.sh` | Linux / macOS launcher (auto-creates `.venv`) |
-| `launch.bat` | Windows launcher |
+| `launch.sh` | Linux / macOS launcher (creates `.venv`, installs new requirements at every start) |
+| `launch.bat` | Windows launcher (the same, in `venv`) |
 | `requirements.txt` | Python dependencies with platform-conditional entries |
 | `.env` | API keys (not committed to git) |
 | `specs/` | Requirements, change proposals and the spec-driven workflow |
@@ -123,7 +123,7 @@ Each platform-specific concern is handled by a dedicated abstraction:
 | 3. Speech detection | WebRTC VAD / RMS | Detects silence boundaries to split audio into speech segments |
 | 4. Transcription | Groq Whisper `large-v3` | Converts speech to text, uses custom prompt + prior context for accuracy |
 | 5. Question detection | Heuristics | Checks for question words and punctuation patterns |
-| 6. Answer generation | Groq LLaMA 3.3 70B | Generates answer using conversation memory (last 10 Q&A pairs) |
+| 6. Answer generation | Groq GPT-OSS 120B | Generates answer using conversation memory (last 10 Q&A pairs) |
 | 7. Display | PyQt5 QTextEdit | Renders answer as styled HTML in the active window |
 
 ## Platform Support
@@ -216,6 +216,32 @@ If unavailable, install [VB-Audio Virtual Cable](https://vb-audio.com/Cable/).
 | **Overlay Area** | Custom screen region for the overlay |
 | **Live Transcript** | Show all transcribed speech (toggle on/off) |
 
+### Models
+
+| Use | Name in the settings file | Groq | OpenAI | Ollama |
+|-----|------|------|--------|--------|
+| Transcription | `transcription` | `whisper-large-v3` | `gpt-transcribe` | — |
+| Answers | `answer` | `openai/gpt-oss-120b` | `gpt-6-luna` | `llama3.2` |
+| Auto-correct | `correction` | `openai/gpt-oss-20b` | `gpt-6-luna` | — |
+| Screen analysis | `vision` | `qwen/qwen3.8-27b` | `gpt-6-luna` | `llava` |
+
+Providers retire models from time to time, and the app then shows the provider's error. To use another model:
+
+1. Close the app. While it runs, it overwrites the settings file.
+2. Open `~/.audio_detector_config.json` and name the model under `models`, by provider and use. Uses that you leave out keep their default:
+
+   ```json
+   "models": {
+     "groq": { "answer": "openai/gpt-oss-20b" }
+   }
+   ```
+
+3. Start the app. If the file has a typo, the app starts with the default settings and keeps your version as `~/.audio_detector_config.json.bak`.
+
+### Several Groq Keys
+
+`GROQ_API_KEY` can hold several keys, separated by commas. When one key fails with a rate limit, a dropped connection or a server error, the app tries the next key at once. Groq counts the limits per organization, so several keys of one organization share one limit.
+
 ## Overlay Hotkeys
 
 All hotkeys require **double-press** within 400ms:
@@ -288,7 +314,7 @@ This project is released for **educational and research purposes only**. It serv
 - Real-time audio stream processing with Python
 - Voice activity detection (WebRTC VAD)
 - Speech-to-text via the Groq Whisper API
-- Large language model integration (LLaMA 3.3)
+- Large language model integration
 - Cross-platform desktop application development with PyQt5
 - Stealth window management on Windows, macOS, and Linux
 

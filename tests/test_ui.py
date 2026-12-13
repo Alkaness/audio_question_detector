@@ -16,7 +16,7 @@ from languages import get_language_names
 @pytest.fixture
 def start_sessions(make_test_window, make_overlay, monkeypatch):
     """Let settings windows start real session windows, without providers, audio devices, capture or hotkeys."""
-    monkeypatch.setattr(app, "get_provider", lambda key, api_key=None: FakeProvider())
+    monkeypatch.setattr(app, "get_provider", lambda key, **kwargs: FakeProvider())
     monkeypatch.setattr(app.ConfigWindow, "get_device_config", lambda self: ("mic", None, 16000))
 
 
@@ -84,6 +84,29 @@ def test_ui_003_speech_and_answer_language_settings(make_config_window, start_se
     again = make_config_window()
     assert again.speech_lang_combo.currentData() == "German"
     assert again.lang_combo.currentText() == "ukrainian"
+
+
+def test_prv_006_session_uses_the_models_from_the_settings_file(make_config_window, start_sessions, monkeypatch):
+    models = {"groq": {"answer": "my-model"}}
+    app.save_config({"models": models})
+    requested = []
+    monkeypatch.setattr(app, "get_provider",
+                        lambda key, **kwargs: requested.append((key, kwargs.get("models"))) or FakeProvider())
+    make_config_window().launch_mode()
+    assert requested == [("groq", {"answer": "my-model"})] * 2  # for the transcription and for the answers
+    assert app.load_config()["models"] == models  # starting a session saves the settings
+
+
+@pytest.mark.parametrize("models", ["my-model", {"groq": "my-model"}])
+def test_prv_006_wrong_shape_shows_an_error(make_config_window, monkeypatch, models):
+    app.save_config({"models": models})
+    monkeypatch.setitem(app.API_KEYS, "groq", "k")
+    monkeypatch.setattr(app.ConfigWindow, "get_device_config", lambda self: None)
+    shown = []
+    monkeypatch.setattr(app, "ModernDialog",
+                        lambda title, *args: SimpleNamespace(exec_=lambda: shown.append(title)))
+    make_config_window().launch_mode()
+    assert shown == ["Provider Error"]
 
 
 def test_ui_004_one_session_at_a_time(make_config_window, start_sessions):

@@ -214,6 +214,8 @@ def analyze_screenshot(provider, img, language="English", mode="coding",
             full_answer += token
             if callback_token:
                 callback_token(token)
+        if not full_answer.strip():
+            raise RuntimeError("The model returned an empty answer.")
     except Exception as e:
         error_msg = f"Error analyzing screenshot: {e}"
         if callback_token:

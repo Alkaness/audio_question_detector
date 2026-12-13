@@ -145,7 +145,7 @@ def test_per_004_failed_save_keeps_the_old_file(isolated_files):
 def test_per_005_saved_files_are_private():
     files = (app.CONFIG_FILE, context_manager.CONTEXT_FILE, app.HISTORY_FILE)
     for path in files:
-        path.write_text("", encoding="utf-8")
+        path.write_text("{}\n", encoding="utf-8")
         path.chmod(0o644)  # as older versions left them
     app.save_config(app.load_config())
     save_context({"resume_text": "Jane Doe"})
@@ -161,3 +161,35 @@ def test_per_006_unreadable_history_lines_are_skipped():
     window = app.HistoryWindow()
     assert [entry["question"] for entry in window.all_entries] == ["Q1", "Q3"]
     assert window.count_label.text() == "2 entries, 2 unreadable lines skipped"
+
+
+@pytest.mark.parametrize("module, name, load, save", [
+    (app, "CONFIG_FILE", app.load_config, app.save_config),
+    (context_manager, "CONTEXT_FILE", load_context, save_context),
+], ids=["settings", "context"])
+def test_per_009_unreadable_file_is_kept(module, name, load, save, capsys):
+    path = getattr(module, name)
+    defaults = load()
+    typo = '{"theme": "light", "resume_text": "Jane Doe",}'
+    path.write_text(typo, encoding="utf-8")
+    path.chmod(0o644)
+    copy = path.with_name(path.name + ".bak")
+    copy.write_text("an older copy", encoding="utf-8")
+
+    assert load() == defaults
+    assert str(copy) in capsys.readouterr().out
+    save(load())  # the app loads the settings twice when it starts
+    assert load() == defaults
+    assert copy.read_text(encoding="utf-8") == typo
+    if os.name != "nt":
+        assert oct(stat.S_IMODE(copy.stat().st_mode)) == "0o600"
+
+
+def test_per_009_app_starts_when_the_file_cannot_be_kept(monkeypatch):
+    def in_use(*args):
+        raise PermissionError("another program uses the file")
+
+    defaults = app.load_config()
+    app.CONFIG_FILE.write_text("{not json", encoding="utf-8")
+    monkeypatch.setattr(context_manager.os, "replace", in_use)
+    assert app.load_config() == defaults

@@ -45,6 +45,7 @@ def load_context():
             defaults.update(saved)
     except Exception as e:
         print(f"[ContextManager] Error loading context: {e}")
+        keep_unreadable(CONTEXT_FILE)
     return defaults
 
 
@@ -73,6 +74,17 @@ def write_json_atomic(path, data):
     except BaseException:
         os.unlink(tmp)
         raise
+
+
+def keep_unreadable(path):
+    """Rename a file that cannot be read to `<name>.bak`, so that the next save does not erase its content."""
+    copy = path.with_name(path.name + ".bak")
+    try:
+        os.replace(path, copy)
+        print(f"The unreadable file is kept as {copy}")
+        os.chmod(copy, 0o600)
+    except OSError as e:
+        print(f"Problem while keeping {path}: {e}")
 
 
 def parse_resume(file_path):

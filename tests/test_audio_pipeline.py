@@ -161,7 +161,7 @@ def pactl(monkeypatch):
 
 
 def test_cap_007_default_source_restored_when_session_ends(pactl, make_config_window, make_test_window, monkeypatch):
-    monkeypatch.setattr(app, "get_provider", lambda key, api_key=None: FakeProvider())
+    monkeypatch.setattr(app, "get_provider", lambda key, **kwargs: FakeProvider())
     settings = make_config_window()
     settings.mode_combo.setCurrentIndex(0)
     settings.launch_mode()

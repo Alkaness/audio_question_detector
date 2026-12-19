@@ -28,7 +28,14 @@ Capabilities: ui-sessions, screen-analysis
     - That dialog fades out in 200 ms while the file is still being saved. If the fade ends first, the app is told "cancelled". With animations turned off this should always happen.
     - A second request while the dialog is open gets the same file, so the app would analyze one image twice.
     - `interactive=false` asks once for a standing permission. For an app started from a terminal, that permission covers every unsandboxed app without an app ID.
-  - None of this has been tried from the app. The work starts with an experiment (see Tasks).
+  - Experiment on 2026-12-19, on this machine: GNOME Shell 46.0, xdg-desktop-portal 1.18.4, xdg-desktop-portal-gnome 46.2, one 1920×1200 monitor at scale 1. A script called the portal through `PyQt5.QtDBus` from the project's virtual environment.
+    - `interactive=false`, first request: GNOME asked whether to allow screenshots. After Allow, the portal answered "success" in 3.0 s. The permission store now holds `{'': ['yes']}` under `screenshot`/`screenshot`, so it covers every app without an app ID.
+    - `interactive=false`, second request: no dialog, "success" in 0.5 s.
+    - Both images showed the whole desktop at 1920×1200 and were not black. The app's Qt runs through XWayland (`xcb`) and sees the same 1920×1200 at a device pixel ratio of 1. So on this machine a crop by the selector's rectangle maps one to one.
+    - `interactive=false` writes each image to a new file in `~/Pictures`: `Screenshot.png`, then `Screenshot-1.png`. The files have mode `0664`, so other local users can read them. This is not a temporary place.
+    - `interactive=true` with animations on: the user selected a region, and the portal answered "success" in 5.6 s with an 833×535 image, already cropped by GNOME. The file went to `~/Pictures/Screenshots/Screenshot from <date> <time>.png`, mode `0664`.
+    - `interactive=true` with animations off: the portal answered code 2 ("other") with no file after 1.7 s, but GNOME still saved the image to `~/Pictures/Screenshots`. The race read from the source is real. It gives code 2, not 1 ("cancelled").
+    - Not tested: screen scaling, several monitors, a Deny in the permission dialog, KDE and wlroots.
 - **Test Mode names a hotkey it does not have.** In Coding mode it says "click 'Capture Screen' or double-press F6" (`:1887`). Test Mode listens to no hotkeys.
 
 ## Requirement deltas
@@ -60,6 +67,10 @@ Verify: test
 WHILE a portal screenshot request is pending, THE window SHALL ignore further capture requests.
 Verify: test
 
+#### SCR-011 Portal images are deleted
+WHEN the app has read the image of a portal screenshot (SCR-009), THE app SHALL delete the file named in the portal's answer. IF that file was last changed before the request started, THEN THE app SHALL NOT delete it. IF the file cannot be deleted, THEN THE window SHALL warn and name the file.
+Verify: test
+
 ### MODIFIED
 
 #### SCR-003 Capture shows the region selector
@@ -71,13 +82,14 @@ Verify: test
 - **Portal mode.** The experiment decides between the two.
   - `interactive=false` keeps the app's own region selector, and the app crops the portal's image. It needs one standing permission, which also covers every other unsandboxed app without an app ID. The crop must match the selector's rectangle with screen scaling and several monitors.
   - `interactive=true` needs no standing permission, and GNOME's dialog replaces the app's selector. Then SCR-003 needs another MODIFIED delta. Each capture also leaves a copy in `~/Pictures/Screenshots` and on the clipboard. It may always report "cancelled" when animations are off.
-  - Decided on 2026-12-19: `interactive=false`, if the experiment shows that it works.
-- **The portal's image file.** It holds a picture of the interview screen. Should the app delete it after reading? Only if the experiment shows the portal wrote it to a temporary place for this request. The app must never delete a file in the user's own folders.
+  - Decided on 2026-12-19: `interactive=false`, if the experiment shows that it works. The experiment shows that it works. `interactive=true` fails with animations turned off, so it is not an option.
+- **The portal's image file.** It holds a picture of the whole interview screen. The experiment shows that the portal writes it to `~/Pictures`, in a new file for each capture, readable by other local users. If the app keeps it, every capture leaves a full-screen picture of the interview in the user's own folder.
+  - Decided on 2026-12-19: the app deletes the file right after reading it (SCR-011). It deletes only the exact path in the portal's answer, and only if that file was changed after the request started, so the file is the one this request made.
 - **Other desktops.** KDE and wlroots desktops have their own portal backends. Only GNOME can be checked on this machine.
 
 ## Tasks
 
-- [ ] Experiment first, on this machine (GNOME 46, Wayland): call the portal from `PyQt5.QtDBus` with `interactive=false` and with `interactive=true`. Record where the file is written, whether a crop matches the selector's rectangle, and what happens with animations off. Write the result into this proposal and settle the open questions before the tests.
+- [x] Experiment first, on this machine (GNOME 46, Wayland): call the portal from `PyQt5.QtDBus` with `interactive=false` and with `interactive=true`. Record where the file is written, whether a crop matches the selector's rectangle, and what happens with animations off. Write the result into this proposal and settle the open questions before the tests.
 - [ ] Tests for every delta, named after the requirement ID, failing before the change. Tests fake the portal and never call D-Bus.
 - [ ] Code change. From the prototype on 2026-12-13: remove the `is_silent` returns in the overlay's `on_answer_start` and `on_answer_token`, and its unused `_streaming_answer`; show errors also while hidden; in `on_captured`, show the overlay only `if not self.is_silent` and drop the `was_visible` parameter; in `_toggle_interactivity`, call `show()` only while not hidden.
 - [ ] Text fix without a requirement: drop "or double-press F6" from the Test Mode hint (`:1887`).

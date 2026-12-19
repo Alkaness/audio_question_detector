@@ -1,4 +1,4 @@
-"""Test setup: offscreen Qt, a throwaway home directory and no real API keys.
+"""Test setup: offscreen Qt, a throwaway home directory, no real API keys and no Wayland session.
 
 Everything above the app import must run first: the app reads HOME at import
 time and calls load_dotenv(), which never overrides variables that already exist.
@@ -15,6 +15,7 @@ os.environ["HOME"] = _HOME
 os.environ["USERPROFILE"] = _HOME
 os.environ["GROQ_API_KEY"] = ""
 os.environ["OPENAI_API_KEY"] = ""
+os.environ["XDG_SESSION_TYPE"] = "x11"  # no test reaches the desktop's screenshot portal (SCR-009)
 
 import pytest  # noqa: E402
 from PyQt5.QtWidgets import QApplication  # noqa: E402

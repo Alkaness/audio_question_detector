@@ -1,6 +1,6 @@
 # 0011 Hidden overlay, repeated captures, black screenshots and Wayland capture
 
-Status: proposed
+Status: implemented
 Capabilities: ui-sessions, screen-analysis
 
 ## Why
@@ -90,12 +90,12 @@ Verify: test
 ## Tasks
 
 - [x] Experiment first, on this machine (GNOME 46, Wayland): call the portal from `PyQt5.QtDBus` with `interactive=false` and with `interactive=true`. Record where the file is written, whether a crop matches the selector's rectangle, and what happens with animations off. Write the result into this proposal and settle the open questions before the tests.
-- [ ] Tests for every delta, named after the requirement ID, failing before the change. Tests fake the portal and never call D-Bus.
-- [ ] Code change. From the prototype on 2026-12-13: remove the `is_silent` returns in the overlay's `on_answer_start` and `on_answer_token`, and its unused `_streaming_answer`; show errors also while hidden; in `on_captured`, show the overlay only `if not self.is_silent` and drop the `was_visible` parameter; in `_toggle_interactivity`, call `show()` only while not hidden.
-- [ ] Text fix without a requirement: drop "or double-press F6" from the Test Mode hint (`:1887`).
-- [ ] 0009 lists the overlay's `_streaming_answer` as dead code. This change removes it, so drop it from that list.
-- [ ] Deltas merged into `specs/capabilities/`
-- [ ] This file moved to `specs/changes/archive/`
+- [x] Tests for every delta, named after the requirement ID, failing before the change. Tests fake the portal and never call D-Bus.
+- [x] Code change. From the prototype on 2026-12-13: remove the `is_silent` returns in the overlay's `on_answer_start` and `on_answer_token`, and its unused `_streaming_answer`; show errors also while hidden; in `on_captured`, show the overlay only `if not self.is_silent` and drop the `was_visible` parameter; in `_toggle_interactivity`, call `show()` only while not hidden.
+- [x] Text fix without a requirement: drop "or double-press F6" from the Test Mode hint (`:1887`).
+- [x] 0009 lists the overlay's `_streaming_answer` as dead code. This change removes it, so drop it from that list.
+- [x] Deltas merged into `specs/capabilities/`
+- [x] This file moved to `specs/changes/archive/`
 
 ## Verification
 

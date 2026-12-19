@@ -53,3 +53,11 @@ Verify: test
 ### UI-012 Small screens
 WHEN the settings window opens, it SHALL fit within the available area of the primary screen and, if that area is tall enough, show all settings without scrolling. THE settings SHALL scroll when they do not fit.
 Verify: test
+
+### UI-020 Hidden overlay keeps answers and errors
+WHILE the overlay is hidden with the hide hotkey, THE overlay SHALL keep adding answers, screen analyses and error messages to its answer area. WHEN the user shows it again, it SHALL show everything that arrived while it was hidden, and an answer that is still streaming SHALL continue under its own question.
+Verify: test
+
+### UI-021 Click-through keeps a hidden overlay hidden
+WHILE the overlay is hidden with the hide hotkey, WHEN the user toggles click-through, THE overlay SHALL switch the mode and SHALL stay hidden.
+Verify: test

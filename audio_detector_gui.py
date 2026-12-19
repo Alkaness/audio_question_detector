@@ -25,8 +25,14 @@ from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
                              QLineEdit, QDialog, QScrollArea, QCheckBox,
                              QRubberBand, QSystemTrayIcon, QMenu, QAction,
                              QFileDialog, QSplitter, QTextBrowser, QGridLayout, QLayout, QSizePolicy)
-from PyQt5.QtCore import Qt, QTimer, pyqtSignal, QObject, QPoint, QRect, QSize, QUrl, QThread
+from PyQt5.QtCore import Qt, QTimer, pyqtSignal, pyqtSlot, QObject, QPoint, QRect, QSize, QUrl, QThread
 from PyQt5.QtGui import QFont, QTextCursor, QColor, QPalette, QPainter, QPen, QDesktopServices, QIcon, QPixmap
+try:
+    from PyQt5.QtDBus import QDBusConnection, QDBusInterface, QDBusMessage
+    QTDBUS_AVAILABLE = True
+except ImportError:  # no D-Bus, so no screenshot portal (SCR-009)
+    QDBusMessage = object  # stands in for the portal slot's argument type
+    QTDBUS_AVAILABLE = False
 
 import sounddevice as sd
 import numpy as np
@@ -780,6 +786,88 @@ def _get_audio_sources_windows():
     return devices
 
 
+PORTAL_SERVICE = "org.freedesktop.portal.Desktop"
+PORTAL_PATH = "/org/freedesktop/portal/desktop"
+# The pending portal screenshot, if any. Also keeps it referenced until the portal answers (SCR-010).
+_portal_request = None
+
+
+def portal_available():
+    """True in a Linux Wayland session whose desktop offers the screenshot portal (SCR-009)."""
+    if not (QTDBUS_AVAILABLE and IS_LINUX and os.environ.get("XDG_SESSION_TYPE") == "wayland"):
+        return False
+    properties = QDBusInterface(PORTAL_SERVICE, PORTAL_PATH, "org.freedesktop.DBus.Properties",
+                                QDBusConnection.sessionBus())
+    reply = properties.call("Get", "org.freedesktop.portal.Screenshot", "version")
+    return reply.type() == QDBusMessage.ReplyMessage
+
+
+class PortalScreenshot(QObject):
+    """One screenshot through org.freedesktop.portal.Screenshot, cropped to the selected region (SCR-009, SCR-011).
+
+    Calls `callback(img)`, `callback(None)` when cancelled, or `callback(img_or_None, message)`.
+    """
+
+    def __init__(self, rect, desktop_width, callback):
+        super().__init__()
+        self.rect, self.desktop_width, self.callback = rect, desktop_width, callback
+        self.started = time.time()
+
+    def start(self):
+        global _portal_request
+        error = self.send()
+        if error:
+            self.callback(None, f"The desktop's screenshot service failed: {error}")
+        else:
+            _portal_request = self
+
+    def send(self):
+        """Ask for a full-screen screenshot without GNOME's dialog. Returns an error text, or None."""
+        bus = QDBusConnection.sessionBus()
+        token = f"aqd{os.getpid()}_{int(self.started * 1000)}"
+        sender = bus.baseService()[1:].replace(".", "_")
+        request = f"/org/freedesktop/portal/desktop/request/{sender}/{token}"
+        # Listen before asking, so a fast answer is not missed
+        if not bus.connect(PORTAL_SERVICE, request, "org.freedesktop.portal.Request", "Response", self.on_response):
+            return "could not listen for its answer"
+        reply = QDBusInterface(PORTAL_SERVICE, PORTAL_PATH, "org.freedesktop.portal.Screenshot", bus).call(
+            "Screenshot", "", {"handle_token": token, "interactive": False})
+        return reply.errorMessage() if reply.type() == QDBusMessage.ErrorMessage else None
+
+    @pyqtSlot(QDBusMessage)
+    def on_response(self, message):
+        self.finish(*message.arguments())
+
+    def finish(self, code, results):
+        global _portal_request
+        _portal_request = None
+        if code == 1:
+            self.callback(None)  # cancelled, like a cancelled selection (SCR-001)
+            return
+        if code != 0:
+            self.callback(None, f"The desktop refused the screenshot (portal code {code}).")
+            return
+        path = QUrl(results.get("uri", "")).toLocalFile()
+        r = self.rect
+        try:
+            with screen_capture.Image.open(path) as full:
+                # shortcut: one scale for the whole desktop; monitors with different scales would need per-monitor boxes
+                scale = full.width / self.desktop_width
+                box = (r.x(), r.y(), r.x() + r.width(), r.y() + r.height())
+                img = full.convert("RGB").crop(tuple(round(v * scale) for v in box))
+        except OSError as e:
+            self.callback(None, f"Could not read the screenshot: {e}")
+            return
+        # The portal saves each picture of the interview screen in ~/Pictures: delete it if this request wrote it.
+        try:
+            if os.path.getmtime(path) > self.started - 0.1:  # file times come from a clock that lags by up to a tick
+                os.remove(path)
+        except OSError as e:
+            self.callback(img, f"Could not delete the screenshot file {path}: {e.strerror or e}")
+            return
+        self.callback(img)
+
+
 class ScreenSelector(QWidget):
     """Custom transparent overlay to select a screen region for vision LLM analysis"""
     def __init__(self, callback):
@@ -878,6 +966,9 @@ class ScreenSelector(QWidget):
     def capture_region(self, rect):
         if rect.width() > 5 and rect.height() > 5:
             global_pos = self.mapToGlobal(rect.topLeft())
+            if portal_available():
+                PortalScreenshot(QRect(global_pos, rect.size()), self.width(), self.callback).start()
+                return
             x = global_pos.x()
             y = global_pos.y()
             w = rect.width()
@@ -1825,6 +1916,8 @@ class TestModeWindow(QMainWindow):
 
     def capture_and_analyze(self):
         """Capture screen and analyze with vision LLM."""
+        if _portal_request is not None:
+            return  # one portal request at a time (SCR-010)
         if not screen_capture.is_available():
             self.log_message("Screen capture not available. Install: pip install mss Pillow", "error")
             return
@@ -1839,16 +1932,19 @@ class TestModeWindow(QMainWindow):
         QTimer.singleShot(300, lambda: self._launch_selector_test(provider))
 
     def _launch_selector_test(self, provider):
-        def on_captured(img):
+        def on_captured(img, message=None):
             self.show()
             self.raise_()
-            
+            if message:
+                self.log_message(message, "error")
             if img is None:
-                self.log_message("Screen capture cancelled.", "warning")
+                if not message:
+                    self.log_message("Screen capture cancelled.", "warning")
                 return
 
             if is_image_black(img):
-                self.log_message("⚠️ Captured screen is black (Wayland detected). Please switch your session to X11 (Xorg) at the login screen.", "error")
+                self.log_message("⚠️ The screenshot is completely black, so it was not analyzed. Under Wayland, switch your session to X11 (Xorg) at the login screen.", "error")
+                return
 
             if _start_screen_analysis(self, provider, img):
                 self.log_message(f"Screenshot region captured ({img.size[0]}x{img.size[1]}). Analyzing...", "success")
@@ -1884,7 +1980,7 @@ class TestModeWindow(QMainWindow):
         self.worker_thread.start()
         self.log_message("Detection started!", "success")
         if self.interview_mode == "coding" and screen_capture.is_available():
-            self.log_message("📸 Screen capture available — click 'Capture Screen' or double-press F6", "info")
+            self.log_message("📸 Screen capture available — click 'Capture Screen'", "info")
 
     def closeEvent(self, event):
         if self.worker:
@@ -2113,7 +2209,8 @@ class OverlayWindow(QWidget):
         if not self.is_interactive:
             flags |= Qt.WindowTransparentForInput
         self.setWindowFlags(flags)
-        self.show()
+        if not self.is_silent:
+            self.show()  # setWindowFlags hides the window; a hidden overlay stays hidden (UI-021)
         msg = "Interactive Mode (Clicks active)" if self.is_interactive else "Stealth Pass-Through Mode"
         self.text_display.append(f'<div style="color: #34C759; font-size: 12px; text-align: center;">⚙ {msg}</div>')
         self.text_display.moveCursor(QTextCursor.End)
@@ -2188,8 +2285,8 @@ class OverlayWindow(QWidget):
         self.text_display.moveCursor(QTextCursor.End)
 
     def _capture_screen(self):
-        if not screen_capture.is_available():
-            return
+        if _portal_request is not None or not screen_capture.is_available():
+            return  # one portal request at a time (SCR-010)
 
         provider = self.answer_provider
         if not provider or not provider.supports_vision():
@@ -2199,28 +2296,29 @@ class OverlayWindow(QWidget):
             )
             return
 
-        was_visible = self.isVisible()
-        if was_visible:
+        if self.isVisible():
             self.hide()
-            QTimer.singleShot(300, lambda: self._launch_selector_overlay(was_visible, provider))
+            QTimer.singleShot(300, lambda: self._launch_selector_overlay(provider))
         else:
-            self._launch_selector_overlay(was_visible, provider)
+            self._launch_selector_overlay(provider)
 
-    def _launch_selector_overlay(self, was_visible, provider):
-        def on_captured(img):
-            if was_visible:
+    def _launch_selector_overlay(self, provider):
+        def on_captured(img, message=None):
+            if not self.is_silent:  # F1 during the capture keeps the overlay hidden (SCR-007)
                 self.show()
                 self.raise_()
-            
+            if message:
+                self.log_message(message, "error")
             if img is None:
                 return
 
             if is_image_black(img):
                 self.text_display.append(
                     '<div style="color: #FF9500; font-size: 13px; text-align: center; font-weight: bold; margin: 10px 0;">'
-                    '⚠️ Captured screen is black (Wayland detected).<br>'
-                    'Please switch your session to Xorg (X11) at the login screen.</div>'
+                    '⚠️ The screenshot is black, so it was not analyzed.<br>'
+                    'Under Wayland, switch your session to Xorg (X11) at the login screen.</div>'
                 )
+                return
 
             _start_screen_analysis(self, provider, img)
 
@@ -2246,7 +2344,7 @@ class OverlayWindow(QWidget):
 
     def log_message(self, message, level="info"):
         """Display error logs directly in overlay for feedback."""
-        if level == "error" and not self.is_silent:
+        if level == "error":
             self.text_display.append(
                 f'<div style="color: #FF453A; font-size: 12px; margin: 4px 0;">⚠ {esc(message)}</div>'
             )
@@ -2269,7 +2367,6 @@ class OverlayWindow(QWidget):
         self.text_display.moveCursor(QTextCursor.End)
 
     def on_answer_start(self, question):
-        if self.is_silent: return
         self._trim_old_entries()
         fs = self.overlay_font_size
         self.text_display.append(
@@ -2279,12 +2376,9 @@ class OverlayWindow(QWidget):
             f'<div style="color: #FFFFFF; font-size: {fs}px; line-height: 1.4;">'
             f'A: '
         )
-        self._streaming_answer = ""
         self.text_display.moveCursor(QTextCursor.End)
 
     def on_answer_token(self, token):
-        if self.is_silent: return
-        self._streaming_answer += token
         cursor = self.text_display.textCursor()
         cursor.movePosition(QTextCursor.End)
         cursor.insertText(token)
@@ -2595,7 +2689,7 @@ class HistoryWindow(QDialog):
 def main():
     app = QApplication(sys.argv)
     
-    if IS_LINUX and os.environ.get('XDG_SESSION_TYPE') == 'wayland':
+    if IS_LINUX and os.environ.get('XDG_SESSION_TYPE') == 'wayland' and not portal_available():
         print("[System Warning] Wayland session detected. If screen capture returns black images, switch session to Xorg (X11) at login.")
 
     config = load_config()

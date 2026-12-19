@@ -17,7 +17,7 @@ Backlog from the repository review on 2026-10-21. Only the first two items chang
   - Starting a session then shows "Groq requires an API key. Set GROQ_API_KEY in .env" (`providers/groq_provider.py:18`, `providers/openai_provider.py:25`). The user cannot follow it, because the file would have to be in `/`.
 - **Dead code.** None of these has a caller, or they are never emitted or read:
   - `add_qa` in Test Mode and in the overlay (`audio_detector_gui.py:1770,2251`).
-  - `_streaming_answer`, which is written but never read (`:1801-1806`, `:2278-2283`).
+  - `_streaming_answer` in Test Mode, which is written but never read (`:1801-1806`). 0011 removed the overlay's.
   - `sig_hide` and `sig_show`, which are connected but never emitted (`:1910-1911`, `:1947-1948`).
   - `self.audio_sources` (`:954`), `VISION_PROVIDERS` (`providers/__init__.py:30`), `analyze_screenshot_async` (`screen_capture.py:228`), and `get_all_question_words` and `get_iso_code` (`languages.py:150,166`).
 - **Code that duplicates other code.**

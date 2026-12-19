@@ -81,7 +81,14 @@ NO_SPACE_LANGUAGES = {"zh", "ja", "th"}
 # Words in the lists above that end a question instead of starting it
 QUESTION_PARTICLES = {"吗", "呢", "か", "ですか"}
 # English interview prompts that ask a question without a question word
-ENGLISH_CUES = ["tell me", "tell us", "explain", "describe", "walk me through", "walk us through"]
+ENGLISH_CUES = ["tell me", "tell us", "explain", "describe", "walk me through", "walk us through",
+                "talk me through", "give me", "give us", "let's talk about", "let's discuss",
+                "i'd like you to", "i want you to"]
+# English filler words skipped at the start of a sentence: "Okay, so tell me ..."
+ENGLISH_LEAD_INS = re.compile(
+    r"^(?:(?:so|okay|ok|well|and|now|alright|right|great|then|but|also|please|next)\b,?\s*)+")
+# A sentence ends after . ! ? ؟ and whitespace, or right after a full-width 。！？
+SENTENCE_END = re.compile(r"(?<=[.!?؟])\s+|(?<=[。！？])")
 
 
 def get_language_names():
@@ -105,26 +112,31 @@ def get_language_by_name(name):
 def question_cues(language_names):
     """Collect what marks a question in any of the given languages.
 
-    Returns (openers, particles): openers are (lowercase word or phrase, needs a word
-    boundary after it) pairs; particles end a question.
+    Returns (openers, particles, lead_ins): openers are (lowercase word or phrase, needs a word
+    boundary after it) pairs; particles end a question; lead_ins matches filler words to skip
+    at the start, or is None when English is not among the languages.
     """
-    openers, particles = [], []
+    openers, particles, lead_ins = [], [], None
     for name in language_names:
         lang = get_language_by_name(name)
         if not lang:
             continue
+        if lang[1] == "en":
+            lead_ins = ENGLISH_LEAD_INS
         for word in lang[3] + (ENGLISH_CUES if lang[1] == "en" else []):
             if word in QUESTION_PARTICLES:
                 particles.append(word)
             else:
                 openers.append((word.lower(), lang[1] not in NO_SPACE_LANGUAGES))
-    return openers, tuple(particles)
+    return openers, tuple(particles), lead_ins
 
 
 def looks_like_question(text, cues):
     """True if `text` starts with a question word or phrase, or ends with a question particle."""
-    openers, particles = cues
-    text = re.sub(r"^\W+", "", text.strip().lower())
+    openers, particles, lead_ins = cues
+    text = re.sub(r"^\W+", "", text.strip().lower().replace("’", "'"))
+    if lead_ins:
+        text = re.sub(r"^\W+", "", lead_ins.sub("", text))
     if particles and text.rstrip("。．.!！… ").endswith(particles):
         return True
     for opener, whole_word in openers:

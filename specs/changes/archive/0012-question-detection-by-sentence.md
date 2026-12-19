@@ -1,6 +1,6 @@
 # 0012 Question detection by sentence, and the speech before a question
 
-Status: proposed
+Status: implemented
 Capabilities: question-detection, answer-generation
 
 ## Why
@@ -67,11 +67,11 @@ Verify: test
 
 ## Tasks
 
-- [ ] Tests for every delta, named after the requirement ID, failing before the change
-- [ ] Rebuild the sample of 12 prompts and 16 statements as test data, since the prototype's copy is gone. Update the numbers in DET-007 if they differ.
-- [ ] Code change: split sentences and skip lead-ins in `is_question`, reusing `looks_like_question` and `question_cues` in `languages.py`; add the new prompts to `ENGLISH_CUES`; keep the last 3 transcriptions in the worker and send them in `answer_question`
-- [ ] Deltas merged into `specs/capabilities/`
-- [ ] This file moved to `specs/changes/archive/`
+- [x] Tests for every delta, named after the requirement ID, failing before the change
+- [x] Rebuild the sample of 12 prompts and 16 statements as test data, since the prototype's copy is gone. Update the numbers in DET-007 if they differ.
+- [x] Code change: split sentences and skip lead-ins in `is_question`, reusing `looks_like_question` and `question_cues` in `languages.py`; add the new prompts to `ENGLISH_CUES`; keep the last 3 transcriptions in the worker and send them in `answer_question`
+- [x] Deltas merged into `specs/capabilities/`
+- [x] This file moved to `specs/changes/archive/`
 
 ## Verification
 

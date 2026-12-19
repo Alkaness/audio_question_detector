@@ -37,6 +37,17 @@ Behavior changes follow `specs/README.md`:
 
 `tests/test_spec_traceability.py` fails when a requirement has no test or a test names an unknown ID. Do not edit `specs/capabilities/` without a proposal, except for typos.
 
+## Agents
+
+`/spec-implement` uses two project subagents from `.claude/agents/`:
+
+- `spec-test-writer` writes the failing tests from the proposal. `.claude/hooks/test_writer_paths.py` refuses its edits outside `tests/`.
+- `spec-verifier` checks the finished branch against the proposal and the definition of done. It only reads and reports.
+
+The main session writes the app code. Never let two agents edit `audio_detector_gui.py` at the same time: almost every change touches it. Read-only work can run in parallel: locating code, drafting two proposals, reviews.
+
+Do not use `isolation: worktree` for stacked branches. Such a worktree starts from `main`, not from the branch you are on.
+
 ## Testing rules
 
 - Tests never call real providers, the network or audio devices. Use `FakeProvider`, `StubSignals` and `make_worker` from `tests/fakes.py`.

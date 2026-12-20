@@ -1,13 +1,13 @@
 # 0009 Log file, API keys for packaged builds, and cleanup
 
-Status: proposed
+Status: implemented
 Capabilities: persistence
 
 ## Why
 
 Backlog from the repository review on 2026-10-21. Only the first two items change behavior. The rest are refactors and build changes. Those need no requirement deltas (see `specs/README.md`), so they are listed under Tasks.
 
-This change ships in two pull requests. Part 1 (branch `0009-cleanup`) does the refactors and build changes and changes no behavior. Part 2 adds PER-007 and PER-008. This file stays in `changes/` until part 2 is merged. Part 1 is merged (#6). The references in the cleanup items were checked against `main` at 7a85ded, those of the first two items against `main` at f783b81, both on 2026-12-20.
+This change ships in two pull requests. Part 1 (branch `0009-cleanup`) does the refactors and build changes and changes no behavior. Part 2 adds PER-007 and PER-008. This file stayed in `changes/` until part 2 was done. Part 1 is merged (#6). The references in the cleanup items were checked against `main` at 7a85ded, those of the first two items against `main` at f783b81, both on 2026-12-20.
 
 - **Messages outside the windows are lost in packaged builds.**
   - 28 `print()` calls report problems: 18 in `audio_detector_gui.py`, 5 in `screen_capture.py`, 4 in `context_manager.py` and 1 in `providers/groq_provider.py`.
@@ -74,13 +74,13 @@ Part 1, no behavior change. The existing tests must pass unchanged. Two read the
 
 Part 2:
 
-- [ ] Tests for PER-007 and PER-008, failing before the change. `tests/conftest.py` points `LOG_FILE` and `KEY_FILE` at the test's `tmp_path`.
-- [ ] `setup_logging()`, called first in `main()`: a `RotatingFileHandler` on `LOG_FILE` (`maxBytes=1_000_000`, `backupCount=1`, level WARNING) whose file is created with mode 0600 and tightened if older, a filter that replaces loaded keys with `***`, and a console handler for every level
-- [ ] Replace the `print()` calls with the logger at the right level. The warnings printed at import time (no evdev, pynput or pyobjc) move into `main()` after `setup_logging()`. `log_message` in both session windows sends warnings and errors to the logger.
-- [ ] `load_api_keys()` replaces the `load_dotenv()` call: `.env` as today, then `KEY_FILE` (`~/.audio_detector.env`), neither overriding. The missing-key errors of Groq and OpenAI and the startup warning name `~/.audio_detector.env`; the README explains the file.
-- [ ] Add the log file and the key file to the table at the top of `specs/capabilities/persistence.md`
-- [ ] Deltas merged into `specs/capabilities/`
-- [ ] This file moved to `specs/changes/archive/`
+- [x] Tests for PER-007 and PER-008, failing before the change. `tests/conftest.py` points `LOG_FILE` and `KEY_FILE` at the test's `tmp_path`.
+- [x] `setup_logging()`, called first in `main()`: a `RotatingFileHandler` on `LOG_FILE` (`maxBytes=1_000_000`, `backupCount=1`, level WARNING) whose file is created with mode 0600 and tightened if older, a filter that replaces loaded keys with `***`, and a console handler for every level
+- [x] Replace the `print()` calls with the logger at the right level. The warnings printed at import time (no evdev, pynput or pyobjc) move into `main()` after `setup_logging()`. `log_message` in both session windows sends warnings and errors to the logger.
+- [x] `load_api_keys()` replaces the `load_dotenv()` call: `.env` as today, then `KEY_FILE` (`~/.audio_detector.env`), neither overriding. The missing-key errors of Groq and OpenAI and the startup warning name `~/.audio_detector.env`; the README explains the file.
+- [x] Add the log file and the key file to the table at the top of `specs/capabilities/persistence.md`
+- [x] Deltas merged into `specs/capabilities/`
+- [x] This file moved to `specs/changes/archive/`
 
 ## Verification
 

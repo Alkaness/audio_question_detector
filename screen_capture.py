@@ -6,7 +6,10 @@ Images are compressed and sent to vision-capable LLMs for analysis.
 
 import base64
 import io
+import logging
 import platform
+
+log = logging.getLogger("audio_detector")
 
 IS_WINDOWS = platform.system() == 'Windows'
 IS_LINUX = platform.system() == 'Linux'
@@ -45,7 +48,7 @@ def capture_full_screen(monitor_index=0):
         PIL.Image or None on failure.
     """
     if not is_available():
-        print("[ScreenCapture] mss or Pillow not installed.")
+        log.warning("[ScreenCapture] mss or Pillow not installed.")
         return None
     try:
         with mss.mss() as sct:
@@ -57,7 +60,7 @@ def capture_full_screen(monitor_index=0):
             img = Image.frombytes("RGB", screenshot.size, screenshot.rgb)
             return img
     except Exception as e:
-        print(f"[ScreenCapture] Full screen capture error: {e}")
+        log.error(f"[ScreenCapture] Full screen capture error: {e}")
         return None
 
 
@@ -72,7 +75,7 @@ def capture_region(x, y, width, height):
         PIL.Image or None on failure.
     """
     if not is_available():
-        print("[ScreenCapture] mss or Pillow not installed.")
+        log.warning("[ScreenCapture] mss or Pillow not installed.")
         return None
     try:
         with mss.mss() as sct:
@@ -81,7 +84,7 @@ def capture_region(x, y, width, height):
             img = Image.frombytes("RGB", screenshot.size, screenshot.rgb)
             return img
     except Exception as e:
-        print(f"[ScreenCapture] Region capture error: {e}")
+        log.error(f"[ScreenCapture] Region capture error: {e}")
         return None
 
 
@@ -115,7 +118,7 @@ def image_to_base64(img, max_size=1920, quality=85):
         buf.seek(0)
         return base64.b64encode(buf.read()).decode("utf-8")
     except Exception as e:
-        print(f"[ScreenCapture] Image encoding error: {e}")
+        log.error(f"[ScreenCapture] Image encoding error: {e}")
         return ""
 
 

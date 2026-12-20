@@ -7,8 +7,10 @@ Files in the user's home directory:
 | `~/.audio_detector_config.json` | settings |
 | `~/.audio_detector_history.json` | answered questions, one JSON object per line |
 | `~/.audio_detector_context.json` | resume text and job description |
+| `~/.audio_detector.log` | warnings and errors, and one older file `.log.1` |
+| `~/.audio_detector.env` | API keys, written by the user; the app only reads it |
 
-Code: `load_config`, `save_config`, `AudioDetectorWorker._save_to_history` and `HistoryWindow` in `audio_detector_gui.py`; `context_manager.py`.
+Code: `load_config`, `save_config`, `AudioDetectorWorker._save_to_history`, `HistoryWindow`, `setup_logging` and `load_api_keys` in `audio_detector_gui.py`; `context_manager.py`.
 
 ## Requirements
 
@@ -35,6 +37,14 @@ Verify: test
 
 ### PER-006 Unreadable history lines
 WHEN the history window loads the history, THE window SHALL skip every line that is not a JSON object, show the other entries, and say how many lines it skipped.
+Verify: test
+
+### PER-007 Log file
+THE app SHALL write each warning and error that it prints to the console or shows in a session window to `~/.audio_detector.log`, with a timestamp and the level. The file SHALL be private to the user as in PER-005. THE app SHALL keep at most that file and one older file, each up to 1 MB. IF a message contains an API key that the app has loaded, THEN THE app SHALL write `***` in its place. THE app SHALL NOT write transcripts, answers or resume text to the file.
+Verify: test
+
+### PER-008 API key file
+THE app SHALL read API keys from the environment, then from `.env` (searched from the script's folder when run from source, from the working directory when packaged), then from `~/.audio_detector.env`. A key found in an earlier source SHALL NOT be replaced by a later one. IF the selected provider has no key, THEN the error shown when a session starts SHALL name `~/.audio_detector.env`.
 Verify: test
 
 ### PER-009 Unreadable files are kept

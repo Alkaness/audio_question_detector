@@ -847,7 +847,7 @@ class PortalScreenshot(QObject):
         if code != 0:
             self.callback(None, f"The desktop refused the screenshot (portal code {code}).")
             return
-        path = QUrl(results.get("uri", "")).toLocalFile()
+        path = os.path.normpath(QUrl(results.get("uri", "")).toLocalFile())  # native separators, as Windows shows paths
         r = self.rect
         try:
             with screen_capture.Image.open(path) as full:

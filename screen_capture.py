@@ -7,7 +7,6 @@ Images are compressed and sent to vision-capable LLMs for analysis.
 import base64
 import io
 import platform
-import threading
 
 IS_WINDOWS = platform.system() == 'Windows'
 IS_LINUX = platform.system() == 'Linux'
@@ -225,17 +224,3 @@ def analyze_screenshot(provider, img, language="English", mode="coding",
     if callback_done:
         callback_done(prompt_text, full_answer.strip())
     return full_answer.strip()
-
-
-def analyze_screenshot_async(provider, img, language="English", mode="coding",
-                             topic="", callback_start=None, callback_token=None,
-                             callback_done=None):
-    """Non-blocking version of analyze_screenshot — runs in a daemon thread."""
-    thread = threading.Thread(
-        target=analyze_screenshot,
-        args=(provider, img, language, mode, topic,
-              callback_start, callback_token, callback_done),
-        daemon=True
-    )
-    thread.start()
-    return thread

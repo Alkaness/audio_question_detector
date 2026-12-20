@@ -141,7 +141,6 @@ def get_stylesheet(theme="dark"):
 def apply_theme_palette(app, theme="dark"):
     """Apply global QPalette to the application"""
     from PyQt5.QtGui import QPalette, QColor
-    from PyQt5.QtCore import Qt
 
     c = COLORS[theme]
     palette = QPalette()
@@ -168,8 +167,6 @@ def apply_theme_palette(app, theme="dark"):
     app.setPalette(palette)
     
     # Also set global stylesheet for common controls if not handled by widgets
-    # This helps with message boxes, menus, etc.
-    app.setStyleSheet(get_stylesheet(theme))
     # This helps with message boxes, menus, etc.
     app.setStyleSheet(get_stylesheet(theme))
 

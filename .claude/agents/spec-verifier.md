@@ -17,6 +17,6 @@ Check each item. Mark it PASS or FAIL, with `file:line` evidence for every FAIL.
 4. **No weakened tests.** Run `git diff <base>... -- tests/`. Flag deleted tests, removed asserts, loosened values, and new `skip` or `xfail`, unless the proposal changes that requirement.
 5. **Scope.** Run `git diff <base>... --stat`, then read the hunks. Flag any behavior change the proposal does not describe.
 6. **Proposal closed.** It says `Status: implemented`, its tasks are ticked, and it is in `specs/changes/archive/`.
-7. **Gates.** `.venv/bin/ruff check --select E9,F63,F7,F82 .` and `.venv/bin/python -m pytest -q` pass. Quote the shortest failing line if not.
+7. **Gates.** `.venv/bin/ruff check --select E9,F .` and `.venv/bin/python -m pytest -q` pass. Quote the shortest failing line if not.
 
 End with the verdict, READY or NOT READY, then the FAIL list, then the manual checks a person still has to run.

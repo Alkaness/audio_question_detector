@@ -159,25 +159,9 @@ def get_question_words(language_name):
     return []
 
 
-def get_all_question_words():
-    """Get a combined set of all question words across all languages."""
-    words = set()
-    for lang in LANGUAGES:
-        words.update(lang[3])
-    return words
-
-
 def get_whisper_code(language_name):
     """Get the Whisper language code for a given language display name."""
     lang = get_language_by_name(language_name)
     if lang:
         return lang[2]
-    return "en"
-
-
-def get_iso_code(language_name):
-    """Get the ISO language code for a given language display name."""
-    lang = get_language_by_name(language_name)
-    if lang:
-        return lang[1]
     return "en"

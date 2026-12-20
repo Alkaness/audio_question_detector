@@ -1,10 +1,10 @@
 from PyQt5.QtWidgets import (
     QPushButton, QLineEdit, QCheckBox, QFrame, QGraphicsDropShadowEffect,
-    QWidget, QHBoxLayout, QLabel, QApplication, QComboBox, QStyledItemDelegate,
+    QHBoxLayout, QLabel, QComboBox, QStyledItemDelegate,
     QDialog, QVBoxLayout
 )
-from PyQt5.QtCore import Qt, QPropertyAnimation, QRect, QEasingCurve, pyqtProperty, QSize, QPoint
-from PyQt5.QtGui import QColor, QPainter, QBrush, QFont, QCursor
+from PyQt5.QtCore import Qt, QPropertyAnimation, QEasingCurve, pyqtProperty, QPoint
+from PyQt5.QtGui import QColor, QPainter
 
 from styles import COLORS, FONTS
 

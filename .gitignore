@@ -20,6 +20,8 @@ wheels/
 .installed.cfg
 *.egg
 MANIFEST
+# PyInstaller writes it on every build
+*.spec
 
 # Virtual Environment
 venv/

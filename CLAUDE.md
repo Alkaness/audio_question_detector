@@ -24,7 +24,7 @@ Pipeline: `sounddevice` capture → pause-based chunking and VAD → transcripti
 python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/python audio_detector_gui.py                        # run (needs GROQ_API_KEY or OPENAI_API_KEY in .env)
 .venv/bin/python -m pytest -q                                 # tests, offscreen, no network
-.venv/bin/ruff check --select E9,F63,F7,F82 .                 # the lint CI runs
+.venv/bin/ruff check --select E9,F .                          # the lint CI runs
 ```
 
 ## Spec-driven workflow

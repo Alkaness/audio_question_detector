@@ -32,3 +32,8 @@ Verify: test
 ### ANS-007 Empty answers
 IF the answer provider finishes without any text, THEN THE worker SHALL treat the answer as failed, as in ANS-005, and SHALL log that the model returned an empty answer.
 Verify: test
+
+### ANS-008 Speech before the question
+WHEN a question is answered, THE worker SHALL send with it, marked as earlier speech, the transcriptions it emitted for up to 3 chunks before the question in the same session, oldest first, whether or not they were questions. THE worker SHALL NOT add them to the conversation memory (ANS-004) or the history file.
+Example: the question `How would you cache its responses?` that follows the chunk `Let's say a service gets ten thousand requests a second.` is sent together with that chunk.
+Verify: test

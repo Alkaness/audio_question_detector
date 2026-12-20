@@ -7,6 +7,7 @@ Multi-window architecture: Config → Test Mode / Overlay Mode
 
 import sys, os, time, queue, threading, subprocess, html, shutil
 import wave, json, platform
+from collections import deque
 from io import BytesIO
 from datetime import datetime
 from pathlib import Path
@@ -35,7 +36,7 @@ from providers import get_provider, PROVIDER_NAMES, TRANSCRIPTION_PROVIDERS, ANS
 from styles import COLORS, get_stylesheet, apply_theme_palette
 from modern_widgets import (ModernButton, ModernInput, ModernToggle, ModernCard,
                             ModernComboBox, ModernDialog, ModernConfirmDialog)
-from languages import get_language_names, get_whisper_code, looks_like_question, question_cues
+from languages import get_language_names, get_whisper_code, looks_like_question, question_cues, SENTENCE_END
 from context_manager import (load_context, save_context, parse_resume, write_json_atomic, keep_unreadable,
                              build_context_prompt, get_resume_summary, get_jd_summary)
 import screen_capture
@@ -281,6 +282,7 @@ class AudioDetectorWorker:
         self.audio_queue = queue.Queue()
         self.last_transcription = ""
         self.conversation_history = []
+        self.recent_speech = deque(maxlen=3)  # transcriptions sent with the next question (ANS-008)
         self.language = language  # Answer language
         self.speech_language = speech_language  # "Auto" lets Whisper detect it
         self.topic = topic
@@ -364,11 +366,10 @@ class AudioDetectorWorker:
             return raw_text
 
     def is_question(self, text):
-        """Check if transcription is likely a question."""
-        text = (text or "").strip()
-        if len(text) < 4:
-            return False
-        return text.endswith(("?", "？", "؟")) or looks_like_question(text, self.question_cues)
+        """Check if any sentence of the transcription is likely a question."""
+        sentences = (s.strip() for s in SENTENCE_END.split((text or "").strip()))
+        return any(len(s) >= 4 and (s.endswith(("?", "？", "؟")) or looks_like_question(s, self.question_cues))
+                   for s in sentences)
 
     def answer_question(self, question):
         """Generate answer with streaming tokens."""
@@ -394,7 +395,10 @@ class AudioDetectorWorker:
         for prev_q, prev_a in self.conversation_history[-10:]:
             messages.append({"role": "user", "content": prev_q})
             messages.append({"role": "assistant", "content": prev_a})
-        messages.append({"role": "user", "content": question})
+        # Speech before the question, so a question split by a pause keeps its first half
+        earlier = "\n".join(self.recent_speech)
+        content = f"Earlier speech, for context:\n{earlier}\n\nQuestion: {question}" if earlier else question
+        messages.append({"role": "user", "content": content})
 
         # Signal UI to prepare answer block
         self.signals.answer_start.emit(question)
@@ -512,6 +516,7 @@ class AudioDetectorWorker:
         if is_q:
             self.signals.log.emit("Generating answer...", "info")
             self.answer_question(transcription)
+        self.recent_speech.append(transcription)
 
     def run(self):
         self.is_running = True

@@ -1,8 +1,38 @@
+import json
+
+import numpy as np
 import pytest
 
 import audio_detector_gui as app
 from context_manager import build_context_prompt
 from fakes import FakeProvider, make_worker
+
+SPEECH = np.full(2 * 16000, 0.5, dtype=np.float32)  # 2 s, loud enough for the volume-based speech check
+SETUP = "Let's say a service gets ten thousand requests a second."
+QUESTION = "How would you cache its responses?"
+
+
+@pytest.fixture
+def hear(monkeypatch):
+    """Run chunks through the worker's pipeline; each chunk is transcribed to the next text."""
+    monkeypatch.setattr(app, "WEBRTC_VAD_AVAILABLE", False)
+
+    def hear(worker, *texts):
+        for text in texts:
+            worker.transcription_provider.transcript = text
+            worker.process_chunk(SPEECH)
+    return hear
+
+
+def text_of(messages, leave_out=()):
+    """All text a request carries, minus the messages whose whole content is in `leave_out`."""
+    return "\n".join(m["content"] for m in messages if m["content"] not in leave_out)
+
+
+def assert_in_order(text, parts):
+    positions = [text.find(part) for part in parts]
+    assert -1 not in positions, [part for part in parts if part not in text]
+    assert positions == sorted(positions)
 
 
 def test_ans_001_streams_start_tokens_done():
@@ -86,3 +116,58 @@ def test_ans_006_interview_type_in_prompt(mode, mentions_code):
     provider = FakeProvider()
     make_worker(mode=mode, answer_provider=provider).answer_question("What is a closure?")
     assert ("code" in provider.answer_calls[0][0]["content"].lower()) is mentions_code
+
+
+def test_ans_008_sends_speech_before_the_question(hear):
+    provider = FakeProvider()
+    worker = make_worker(answer_provider=provider)
+    earlier = ["We are designing a product catalog.", SETUP]
+    hear(worker, *earlier, QUESTION)
+    assert len(provider.answer_calls) == 1
+    messages = provider.answer_calls[0]
+    assert_in_order(text_of(messages), earlier)
+    assert text_of(messages).count(QUESTION) == 1  # the question is not also sent as earlier speech
+    assert all(m["content"] not in earlier for m in messages)  # marked, not sent as a plain turn
+    assert worker.conversation_history == [(QUESTION, "Fine.")]
+    history = app.HISTORY_FILE.read_text(encoding="utf-8")
+    assert [json.loads(line)["question"] for line in history.splitlines()] == [QUESTION]
+    assert not any(s in history for s in earlier)
+
+
+def test_ans_008_only_the_last_three_chunks(hear):
+    provider = FakeProvider()
+    worker = make_worker(answer_provider=provider)
+    earlier = ["The service sells concert tickets.", "Most traffic comes when a sale opens.",
+               "Prices change every few minutes.", "The data lives in Postgres.",
+               "Reads outnumber writes a hundred to one."]
+    hear(worker, *earlier, QUESTION)
+    assert len(provider.answer_calls) == 1
+    text = text_of(provider.answer_calls[0])
+    assert [s for s in earlier if s in text] == earlier[-3:]
+    assert_in_order(text, earlier[-3:])
+
+
+def test_ans_008_earlier_questions_and_statements_both_count(hear):
+    provider = FakeProvider()
+    worker = make_worker(answer_provider=provider)
+    first, second = "What database did you use?", "Why not MongoDB?"
+    statements = ["We used Postgres.", "It held the orders."]
+    hear(worker, first, *statements, second)
+    assert len(provider.answer_calls) == 2
+    # Leave out the plain conversation turns (ANS-004); the earlier speech remains.
+    text = text_of(provider.answer_calls[1], leave_out=(first, "Fine.", second))
+    assert_in_order(text, [first, *statements])
+    assert worker.conversation_history == [(first, "Fine."), (second, "Fine.")]
+    history = app.HISTORY_FILE.read_text(encoding="utf-8")
+    assert [json.loads(line)["question"] for line in history.splitlines()] == [first, second]
+
+
+def test_ans_008_new_session_starts_empty(hear):
+    old_session = ["We are designing a ticket shop.", "The data lives in Postgres."]
+    hear(make_worker(), *old_session)
+    provider = FakeProvider()
+    worker = make_worker(answer_provider=provider)
+    hear(worker, SETUP, QUESTION)
+    text = text_of(provider.answer_calls[0])
+    assert SETUP in text
+    assert not any(s in text for s in old_session)

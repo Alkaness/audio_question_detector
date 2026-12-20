@@ -70,6 +70,6 @@ Rules:
 ## Definition of done
 
 - The deltas are merged into `capabilities/` and the proposal is in `changes/archive/`.
-- `ruff check --select E9,F63,F7,F82 .` passes.
+- `ruff check --select E9,F .` passes.
 - `python -m pytest -q` passes, including the traceability test.
 - The manual steps of any `Verify: manual` requirement you touched were run, and the PR says so.

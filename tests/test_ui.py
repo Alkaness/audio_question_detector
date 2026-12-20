@@ -6,7 +6,7 @@ import pytest
 from PyQt5.QtCore import QEvent, QPoint, QPointF, QRect, Qt
 from PyQt5.QtGui import QMouseEvent
 from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QDialog, QScrollArea
+from PyQt5.QtWidgets import QApplication, QDialog, QScrollArea
 
 import audio_detector_gui as app
 from fakes import FakeProvider, make_worker, run_isolated
@@ -38,9 +38,16 @@ def test_ui_001_function_key_actions(make_overlay):
     overlay = make_overlay()
     expected = ["hide", "show", "kill", "copy", "toggle_interactive", "capture",
                 "opacity_up", "opacity_down", "font_up", "font_down", "scroll_up", "scroll_down"]
-    for number, action in enumerate(expected, 1):
+    overlay.hotkey_manager.on_double_f9()
+    QApplication.processEvents()  # the action runs in the GUI thread
+    assert overlay.overlay_font_size == 18
+
+    seen = []
+    overlay.hotkey_action.disconnect()  # record the actions instead of running them
+    overlay.hotkey_action.connect(lambda action: seen.append(action))
+    for number in range(1, 13):
         getattr(overlay.hotkey_manager, f"on_double_f{number}")()
-        assert overlay._action_queue.get_nowait() == action
+    assert seen == expected
 
 
 def test_ui_002_confirm_dialog_paints():
@@ -124,7 +131,7 @@ def test_ui_004_one_session_at_a_time(make_config_window, start_sessions):
     overlay.hotkey_manager._running = True
     stop = next(action for action in settings.tray_icon.contextMenu().actions() if action.text() == "Stop Session")
     stop.trigger()
-    assert not overlay.isVisible() and not overlay.hotkey_manager._running and not overlay._poll_timer.isActive()
+    assert not overlay.isVisible() and not overlay.hotkey_manager._running
     assert settings.isVisible() and not settings.isMinimized()
 
 

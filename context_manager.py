@@ -11,12 +11,12 @@ from pathlib import Path
 CONTEXT_FILE = Path.home() / ".audio_detector_context.json"
 
 # Lazy imports for optional dependencies
-PYPDF2_AVAILABLE = False
+PYPDF_AVAILABLE = False
 DOCX_AVAILABLE = False
 
 try:
-    import PyPDF2
-    PYPDF2_AVAILABLE = True
+    import pypdf
+    PYPDF_AVAILABLE = True
 except ImportError:
     pass
 
@@ -118,12 +118,12 @@ def _parse_txt(path):
 
 
 def _parse_pdf(path):
-    """Parse PDF file using PyPDF2."""
-    if not PYPDF2_AVAILABLE:
-        raise RuntimeError("PyPDF2 is not installed. Run: pip install PyPDF2")
+    """Parse PDF file using pypdf."""
+    if not PYPDF_AVAILABLE:
+        raise RuntimeError("pypdf is not installed. Run: pip install pypdf")
     text_parts = []
     with open(path, 'rb') as f:
-        reader = PyPDF2.PdfReader(f)
+        reader = pypdf.PdfReader(f)
         for page in reader.pages:
             page_text = page.extract_text()
             if page_text:

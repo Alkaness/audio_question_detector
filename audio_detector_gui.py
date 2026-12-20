@@ -21,13 +21,13 @@ except ImportError:
     SETPROCTITLE_AVAILABLE = False
 
 from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
-                             QHBoxLayout, QPushButton, QLabel, QComboBox,
+                             QHBoxLayout, QLabel, QComboBox,
                              QTextEdit, QGroupBox, QMessageBox,
-                             QLineEdit, QDialog, QScrollArea, QCheckBox,
+                             QDialog, QScrollArea, QCheckBox,
                              QRubberBand, QSystemTrayIcon, QMenu, QAction,
-                             QFileDialog, QSplitter, QTextBrowser, QGridLayout, QLayout, QSizePolicy)
+                             QFileDialog, QGridLayout, QLayout, QSizePolicy)
 from PyQt5.QtCore import Qt, QTimer, pyqtSignal, pyqtSlot, QObject, QPoint, QRect, QSize, QUrl, QThread
-from PyQt5.QtGui import QFont, QTextCursor, QColor, QPalette, QPainter, QPen, QDesktopServices, QIcon, QPixmap
+from PyQt5.QtGui import QFont, QTextCursor, QColor, QPainter, QPen, QDesktopServices, QIcon, QPixmap
 try:
     from PyQt5.QtDBus import QDBusConnection, QDBusInterface, QDBusMessage
     QTDBUS_AVAILABLE = True
@@ -44,7 +44,7 @@ from modern_widgets import (ModernButton, ModernInput, ModernToggle, ModernCard,
                             ModernComboBox, ModernDialog, ModernConfirmDialog)
 from languages import get_language_names, get_whisper_code, looks_like_question, question_cues, SENTENCE_END
 from context_manager import (load_context, save_context, parse_resume, write_json_atomic, keep_unreadable,
-                             build_context_prompt, get_resume_summary, get_jd_summary)
+                             build_context_prompt, get_resume_summary)
 import screen_capture
 
 IS_WINDOWS = platform.system() == 'Windows'
@@ -85,7 +85,7 @@ if IS_WINDOWS:
 # macOS screen capture exclusion via PyObjC
 if IS_MACOS:
     try:
-        from AppKit import NSApplication, NSWindow
+        from AppKit import NSApplication
         OBJC_AVAILABLE = True
     except ImportError:
         print("Warning: pyobjc not installed. Screen capture exclusion disabled.")
@@ -1051,7 +1051,6 @@ class ConfigWindow(QWidget):
         self.setObjectName("ConfigWindow")
         self.config = load_config()
         self.user_context = load_context()  # Resume + JD
-        self.audio_sources = get_audio_sources()
         self.session = None  # the running Test Mode or Overlay window
         self.history_window = None
         self._force_quit = False  # True when user explicitly quits
@@ -1808,8 +1807,8 @@ class TestModeWindow(QMainWindow):
         # Screen Capture button (coding mode)
         if self.interview_mode == "coding" and screen_capture.is_available():
             self.capture_btn = ModernButton("📸 Capture Screen", self.theme)
-            self.capture_btn.setStyleSheet(f"""
-                QPushButton {{
+            self.capture_btn.setStyleSheet("""
+                QPushButton {
                     background-color: #5856D6;
                     color: white;
                     border: none;
@@ -1817,8 +1816,8 @@ class TestModeWindow(QMainWindow):
                     font-weight: 600;
                     padding: 10px 20px;
                     font-size: 14px;
-                }}
-                QPushButton:hover {{ background-color: #4B49B6; }}
+                }
+                QPushButton:hover { background-color: #4B49B6; }
             """)
             self.capture_btn.clicked.connect(self.capture_and_analyze)
             btn_row.addWidget(self.capture_btn)
@@ -1867,21 +1866,6 @@ class TestModeWindow(QMainWindow):
         )
         self.transcript_text.moveCursor(QTextCursor.End)
 
-    def add_qa(self, question, answer):
-        """Add complete Q&A pair (non-streaming fallback)"""
-        c = COLORS[self.theme]
-        q_bg = c['input_bg']
-        a_bg = c['card']
-        self.qa_text.append(
-            f'<div style="background-color: {q_bg}; padding: 10px; margin: 5px; border-radius: 6px; border: 1px solid {c["border"]};">' 
-            f'<b style="color: {c["accent"]};">TEXT:</b> <span style="color: {c["text_primary"]};">{esc(question)}</span></div>'
-        )
-        self.qa_text.append(
-            f'<div style="background-color: {a_bg}; padding: 10px; margin: 5px; border-radius: 6px; border: 1px solid {c["border"]};">' 
-            f'<b style="color: {c["success"]};">ANSWER:</b> <span style="color: {c["text_primary"]};">{esc(answer)}</span></div><br>'
-        )
-        self.qa_text.moveCursor(QTextCursor.End)
-
     def on_answer_start(self, question):
         """Streaming: prepare question block, start empty answer"""
         self.status_label.setText("Processing...")
@@ -1898,12 +1882,10 @@ class TestModeWindow(QMainWindow):
             f'<div style="background-color: {a_bg}; padding: 10px; margin: 5px; border-radius: 6px; border: 1px solid {c2["border"]};">' 
             f'<b style="color: {c2["success"]};">ANSWER:</b> <span style="color: {c2["text_primary"]};" id="streaming">'
         )
-        self._streaming_answer = ""
         self.qa_text.moveCursor(QTextCursor.End)
 
     def on_answer_token(self, token):
         """Streaming: append one token to current answer"""
-        self._streaming_answer += token
         cursor = self.qa_text.textCursor()
         cursor.movePosition(QTextCursor.End)
         cursor.insertText(token)
@@ -2012,8 +1994,8 @@ def _overlay_rect(geometry):
 class OverlayWindow(QWidget):
     """Overlay Mode — transparent fullscreen window with stealth features"""
 
-    sig_hide = pyqtSignal()
-    sig_show = pyqtSignal()
+    hotkey_action = pyqtSignal(str)  # emitted from the hotkey thread, handled in the GUI thread
+
 
     def __init__(self, device_index, sample_rate, config_window, language="English", topic="", config=None, transcription_provider=None, answer_provider=None, context_prompt="", interview_mode="coding", auto_correct=True):
         super().__init__()
@@ -2034,7 +2016,7 @@ class OverlayWindow(QWidget):
         self.hotkey_manager = None
         self.is_silent = False
         self.is_interactive = False  # Toggle mouse input pass-through (F5)
-        self._action_queue = queue.Queue()  # Thread-safe queue for hotkey actions
+        self.hotkey_action.connect(self._dispatch_action, Qt.QueuedConnection)
         self.last_answer = ""
         self.overlay_font_size = self.config.get("font_size", 16)
         self.overlay_opacity = self.config.get("overlay_opacity", 0.85)
@@ -2049,8 +2031,6 @@ class OverlayWindow(QWidget):
         self._config_save_timer.setInterval(500)
         self._config_save_timer.timeout.connect(lambda: save_config(self.config))
 
-        self.sig_hide.connect(self._go_silent, Qt.QueuedConnection)
-        self.sig_show.connect(self._restore, Qt.QueuedConnection)
 
         if SETPROCTITLE_AVAILABLE:
             setproctitle.setproctitle("System Service")
@@ -2063,10 +2043,6 @@ class OverlayWindow(QWidget):
                 "input group (sudo usermod -aG input $USER; every program you run can then read the keyboard) "
                 "and log in again. To stop this session, choose Stop Session in the tray menu, or close the "
                 "settings window if there is no tray icon.", "error")
-
-        self._poll_timer = QTimer()
-        self._poll_timer.timeout.connect(self._poll_hotkey_action)
-        self._poll_timer.start(100)
 
         QTimer.singleShot(200, self.start_detection)
 
@@ -2160,27 +2136,19 @@ class OverlayWindow(QWidget):
         if not (EVDEV_AVAILABLE or PYNPUT_AVAILABLE):
             return False
         self.hotkey_manager = HotkeyManager()
-        self.hotkey_manager.on_double_f1 = lambda: self._action_queue.put('hide')
-        self.hotkey_manager.on_double_f2 = lambda: self._action_queue.put('show')
-        self.hotkey_manager.on_double_f3 = lambda: self._action_queue.put('kill')
-        self.hotkey_manager.on_double_f4 = lambda: self._action_queue.put('copy')
-        self.hotkey_manager.on_double_f5 = lambda: self._action_queue.put('toggle_interactive')
-        self.hotkey_manager.on_double_f6 = lambda: self._action_queue.put('capture')
-        self.hotkey_manager.on_double_f7 = lambda: self._action_queue.put('opacity_up')
-        self.hotkey_manager.on_double_f8 = lambda: self._action_queue.put('opacity_down')
-        self.hotkey_manager.on_double_f9 = lambda: self._action_queue.put('font_up')
-        self.hotkey_manager.on_double_f10 = lambda: self._action_queue.put('font_down')
-        self.hotkey_manager.on_double_f11 = lambda: self._action_queue.put('scroll_up')
-        self.hotkey_manager.on_double_f12 = lambda: self._action_queue.put('scroll_down')
+        self.hotkey_manager.on_double_f1 = lambda: self.hotkey_action.emit('hide')
+        self.hotkey_manager.on_double_f2 = lambda: self.hotkey_action.emit('show')
+        self.hotkey_manager.on_double_f3 = lambda: self.hotkey_action.emit('kill')
+        self.hotkey_manager.on_double_f4 = lambda: self.hotkey_action.emit('copy')
+        self.hotkey_manager.on_double_f5 = lambda: self.hotkey_action.emit('toggle_interactive')
+        self.hotkey_manager.on_double_f6 = lambda: self.hotkey_action.emit('capture')
+        self.hotkey_manager.on_double_f7 = lambda: self.hotkey_action.emit('opacity_up')
+        self.hotkey_manager.on_double_f8 = lambda: self.hotkey_action.emit('opacity_down')
+        self.hotkey_manager.on_double_f9 = lambda: self.hotkey_action.emit('font_up')
+        self.hotkey_manager.on_double_f10 = lambda: self.hotkey_action.emit('font_down')
+        self.hotkey_manager.on_double_f11 = lambda: self.hotkey_action.emit('scroll_up')
+        self.hotkey_manager.on_double_f12 = lambda: self.hotkey_action.emit('scroll_down')
         return self.hotkey_manager.start()
-
-    def _poll_hotkey_action(self):
-        while not self._action_queue.empty():
-            try:
-                action = self._action_queue.get_nowait()
-            except queue.Empty:
-                break
-            self._dispatch_action(action)
 
     def _dispatch_action(self, action):
         if action == 'hide':
@@ -2355,22 +2323,6 @@ class OverlayWindow(QWidget):
             )
             self.text_display.moveCursor(QTextCursor.End)
 
-    def add_qa(self, question, answer):
-        if self.is_silent: return
-        self.last_answer = answer
-        self._trim_old_entries()
-        
-        fs = self.overlay_font_size
-        self.text_display.append(
-            f'<div style="margin-bottom: 5px; margin-top: 15px;">'
-            f'<div style="color: #0A84FF; font-size: {fs - 2}px; margin-bottom: 4px; font-weight: bold;">'
-            f'Q: {esc(question)}</div>'
-            f'<div style="color: #FFFFFF; font-size: {fs}px; line-height: 1.4;">'
-            f'A: {esc(answer)}</div>'
-            f'</div>'
-        )
-        self.text_display.moveCursor(QTextCursor.End)
-
     def on_answer_start(self, question):
         self._trim_old_entries()
         fs = self.overlay_font_size
@@ -2428,7 +2380,6 @@ class OverlayWindow(QWidget):
 
     def closeEvent(self, event):
         self.stop_detection()
-        self._poll_timer.stop()
         if self.hotkey_manager:
             self.hotkey_manager.stop()
         self.config_window.session_ended(self)

@@ -24,17 +24,7 @@ HIDDEN_IMPORTS = [
     "PyQt5.QtWidgets",
     "PyQt5.QtCore",
     "PyQt5.QtGui",
-    "styles",
-    "modern_widgets",
-    "languages",
-    "context_manager",
-    "screen_capture",
-    "providers",
-    "providers.base",
-    "providers.groq_provider",
-    "providers.openai_provider",
-    "providers.ollama_provider",
-]
+]  # the app's own modules need no entry: PyInstaller follows their imports
 
 # Data files to include
 DATA_FILES = []
@@ -66,7 +56,7 @@ def build():
 
     # Optional: webrtcvad
     try:
-        import webrtcvad
+        import webrtcvad  # noqa: F401 -- only checks that it is installed
         cmd.extend(["--hidden-import", "webrtcvad"])
     except ImportError:
         pass
@@ -86,7 +76,7 @@ def build():
 
     result = subprocess.run(cmd)
     if result.returncode == 0:
-        print(f"\n✅ Build successful!")
+        print("\n✅ Build successful!")
         print(f"   Output: dist/{APP_NAME}")
         if system == "Windows":
             print(f"   Executable: dist/{APP_NAME}.exe")
@@ -94,7 +84,7 @@ def build():
             print(f"   App bundle: dist/{APP_NAME}.app")
         else:
             print(f"   Binary: dist/{APP_NAME}")
-            print(f"   To create AppImage, use linuxdeploy or appimagetool.")
+            print("   To create AppImage, use linuxdeploy or appimagetool.")
     else:
         print(f"\n❌ Build failed with exit code {result.returncode}")
         sys.exit(1)

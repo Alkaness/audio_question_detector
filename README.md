@@ -108,7 +108,7 @@ Each platform-specific concern is handled by a dedicated abstraction:
 | `providers/` | Modular AI provider backends (Groq, OpenAI, Ollama) |
 | `build.py` | PyInstaller build script, auto-detects platform |
 | `launch.sh` | Linux / macOS launcher (creates `.venv`, installs new requirements at every start) |
-| `launch.bat` | Windows launcher (the same, in `venv`) |
+| `launch.bat` | Windows launcher (the same) |
 | `requirements.txt` | Python dependencies with platform-conditional entries |
 | `.env` | API keys (not committed to git) |
 | `specs/` | Requirements, change proposals and the spec-driven workflow |

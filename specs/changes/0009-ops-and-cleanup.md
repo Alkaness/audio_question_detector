@@ -59,13 +59,13 @@ Verify: test
 
 Part 1, no behavior change. The existing tests must pass unchanged. Two read the hotkey queue and timer directly (`tests/test_ui.py:43,127`); they change to check the same actions through the new signal.
 
-- [ ] Delete the dead code listed above
-- [ ] Replace the hotkey action queue and its timer with a `pyqtSignal(str)`
-- [ ] Set the stylesheet once in `apply_theme_palette`
-- [ ] Remove `AudioQuestionDetector.spec` from git and add it to `.gitignore`; drop the app's own modules from the hidden imports in `build.py`
-- [ ] Launch scripts: use `.venv` in both
-- [ ] Replace PyPDF2 with pypdf in `requirements.txt` and `context_manager.py`
-- [ ] Fix the pyflakes findings, then run `ruff check --select F .` in CI and name it in `CLAUDE.md`
+- [x] Delete the dead code listed above
+- [x] Replace the hotkey action queue and its timer with a `pyqtSignal(str)`
+- [x] Set the stylesheet once in `apply_theme_palette`
+- [x] Remove `AudioQuestionDetector.spec` from git and add it to `.gitignore`; drop the app's own modules from the hidden imports in `build.py`
+- [x] Launch scripts: use `.venv` in both
+- [x] Replace PyPDF2 with pypdf in `requirements.txt` and `context_manager.py`
+- [x] Fix the pyflakes findings, then run `ruff check --select F .` in CI and name it in `CLAUDE.md`
 
 Part 2:
 

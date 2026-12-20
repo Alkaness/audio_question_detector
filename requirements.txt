@@ -18,7 +18,8 @@ PyPDF2>=3.0.0
 python-docx>=1.0.0
 
 # Better VAD (ML-based speech detection, optional but recommended)
-webrtcvad>=2.0.10
+# webrtcvad-wheels: same `webrtcvad` module; the original 2.0.10 imports pkg_resources and fails on Python 3.12
+webrtcvad-wheels>=2.0.14
 
 # Linux: evdev for global hotkeys (via raw /dev/input)
 # Requires: sudo usermod -aG input $USER

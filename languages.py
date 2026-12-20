@@ -2,6 +2,9 @@
 Language Registry — all Whisper-supported languages with question word detection.
 """
 
+import re
+import unicodedata
+
 # Full list of Whisper-supported languages with metadata
 # Format: (display_name, iso_code, whisper_code, question_words)
 LANGUAGES = [
@@ -73,6 +76,13 @@ LANGUAGES = [
     ("Welsh", "cy", "cy", ["beth", "ble", "pryd", "pam", "sut", "pwy"]),
 ]
 
+# Written without spaces between words: a question word needs no word boundary after it
+NO_SPACE_LANGUAGES = {"zh", "ja", "th"}
+# Words in the lists above that end a question instead of starting it
+QUESTION_PARTICLES = {"吗", "呢", "か", "ですか"}
+# English interview prompts that ask a question without a question word
+ENGLISH_CUES = ["tell me", "tell us", "explain", "describe", "walk me through", "walk us through"]
+
 
 def get_language_names():
     """Return list of display names for all supported languages."""
@@ -80,15 +90,50 @@ def get_language_names():
 
 
 def get_language_by_name(name):
-    """Look up language tuple by display name.
+    """Look up language tuple by display name, ignoring case and surrounding spaces.
 
     Returns:
         (display_name, iso_code, whisper_code, question_words) or None.
     """
+    key = (name or "").strip().lower()
     for lang in LANGUAGES:
-        if lang[0] == name:
+        if lang[0].lower() == key:
             return lang
     return None
+
+
+def question_cues(language_names):
+    """Collect what marks a question in any of the given languages.
+
+    Returns (openers, particles): openers are (lowercase word or phrase, needs a word
+    boundary after it) pairs; particles end a question.
+    """
+    openers, particles = [], []
+    for name in language_names:
+        lang = get_language_by_name(name)
+        if not lang:
+            continue
+        for word in lang[3] + (ENGLISH_CUES if lang[1] == "en" else []):
+            if word in QUESTION_PARTICLES:
+                particles.append(word)
+            else:
+                openers.append((word.lower(), lang[1] not in NO_SPACE_LANGUAGES))
+    return openers, tuple(particles)
+
+
+def looks_like_question(text, cues):
+    """True if `text` starts with a question word or phrase, or ends with a question particle."""
+    openers, particles = cues
+    text = re.sub(r"^\W+", "", text.strip().lower())
+    if particles and text.rstrip("。．.!！… ").endswith(particles):
+        return True
+    for opener, whole_word in openers:
+        if text.startswith(opener):
+            after = text[len(opener):len(opener) + 1]
+            # Not re's \b: it treats combining marks (as in Hindi) as word boundaries
+            if not whole_word or not after or unicodedata.category(after)[0] not in "LMN":
+                return True
+    return False
 
 
 def get_question_words(language_name):

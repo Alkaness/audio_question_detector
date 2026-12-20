@@ -76,12 +76,8 @@ class GroqProvider(AIProvider):
                 kwargs["language"] = language
             return self.client.audio.transcriptions.create(**kwargs)
 
-        try:
-            transcription = self._execute_with_retry(_do_transcribe)
-            return transcription.strip() if transcription else ""
-        except Exception as e:
-            print(f"[Groq] Transcription error: {e}")
-            return ""
+        transcription = self._execute_with_retry(_do_transcribe)
+        return transcription.strip() if transcription else ""
 
     def answer_stream(self, messages, model=None, **kwargs):
         def _get_stream():
@@ -94,15 +90,11 @@ class GroqProvider(AIProvider):
                 stream=True
             )
 
-        try:
-            stream = self._execute_with_retry(_get_stream)
-            for chunk in stream:
-                token = chunk.choices[0].delta.content or ""
-                if token:
-                    yield token
-        except Exception as e:
-            print(f"[Groq] Answer error: {e}")
-            yield f"Error: {e}"
+        stream = self._execute_with_retry(_get_stream)
+        for chunk in stream:
+            token = chunk.choices[0].delta.content or ""
+            if token:
+                yield token
 
     def supports_vision(self) -> bool:
         return True
@@ -138,15 +130,11 @@ class GroqProvider(AIProvider):
                 stream=True
             )
 
-        try:
-            stream = self._execute_with_retry(_get_vision_stream)
-            for chunk in stream:
-                token = chunk.choices[0].delta.content or ""
-                if token:
-                    yield token
-        except Exception as e:
-            print(f"[Groq] Vision error: {e}")
-            yield f"Error: {e}"
+        stream = self._execute_with_retry(_get_vision_stream)
+        for chunk in stream:
+            token = chunk.choices[0].delta.content or ""
+            if token:
+                yield token
 
     def correct_text(self, text) -> str:
         """Correct raw transcribed text using Groq llama-3.1-8b-instant."""
@@ -174,10 +162,6 @@ class GroqProvider(AIProvider):
             )
             return correction.choices[0].message.content.strip()
 
-        try:
-            return self._execute_with_retry(_do_correct)
-        except Exception as e:
-            print(f"[Groq] Correction error: {e}")
-            return text
+        return self._execute_with_retry(_do_correct)
 
 

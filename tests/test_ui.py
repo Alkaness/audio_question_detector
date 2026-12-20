@@ -283,3 +283,73 @@ def test_ui_012_settings_window_shows_all_settings_on_a_tall_screen(make_config_
     window.show()
     app.QApplication.processEvents()  # the layout requests that Qt handles before the first paint
     assert not window.findChild(QScrollArea).verticalScrollBar().isVisible()
+
+
+def answer_lines(overlay):
+    return overlay.text_display.toPlainText().splitlines()
+
+
+def test_ui_020_answer_streaming_while_hidden_continues_under_its_question(make_overlay):
+    # Slots are called directly: through a queued signal, today's AttributeError aborts the process.
+    overlay = make_overlay()
+    overlay.show()
+    overlay._go_silent()
+    overlay.on_answer_start("What is a heap?")
+    overlay.on_answer_token("A tree ")
+    overlay._restore()
+    overlay.on_answer_token("with order.")
+    overlay.on_answer_done("What is a heap?", "A tree with order.")
+    assert overlay.isVisible()
+    assert answer_lines(overlay)[-2:] == ["Q: What is a heap?", "A: A tree with order."]
+
+
+def test_ui_020_answer_finished_while_hidden_shows_after_restore(make_overlay):
+    overlay = make_overlay()
+    overlay.show()
+    overlay._go_silent()
+    overlay.on_answer_start("What is a heap?")
+    overlay.on_answer_token("A tree ")
+    overlay.on_answer_token("with order.")
+    overlay.on_answer_done("What is a heap?", "A tree with order.")
+    overlay._restore()
+    assert overlay.isVisible()
+    assert answer_lines(overlay)[-2:] == ["Q: What is a heap?", "A: A tree with order."]
+
+
+def test_ui_020_second_answer_after_restore_is_not_appended_to_the_first(make_overlay):
+    overlay = make_overlay()
+    overlay.show()
+    overlay.on_answer_start("First?")
+    overlay.on_answer_token("Answer one.")
+    overlay.on_answer_done("First?", "Answer one.")
+    overlay._go_silent()
+    overlay.on_answer_start("Second?")
+    overlay.on_answer_token("Answer ")
+    overlay._restore()
+    overlay.on_answer_token("two.")
+    overlay.on_answer_done("Second?", "Answer two.")
+    assert answer_lines(overlay)[-4:] == ["Q: First?", "A: Answer one.", "Q: Second?", "A: Answer two."]
+
+
+def test_ui_020_error_while_hidden_shows_after_restore(make_overlay):
+    overlay = make_overlay()
+    overlay.show()
+    overlay._go_silent()
+    overlay.log_message("Groq request failed: 401", "error")
+    overlay._restore()
+    assert overlay.isVisible()
+    assert "Groq request failed: 401" in overlay.text_display.toPlainText()
+
+
+def test_ui_021_click_through_keeps_a_hidden_overlay_hidden(make_overlay):
+    overlay = make_overlay()
+    overlay.show()
+    was_interactive = overlay.is_interactive
+    overlay._go_silent()
+    overlay._toggle_interactivity()
+    assert not overlay.isVisible()
+    assert overlay.is_interactive != was_interactive
+    overlay._restore()
+    assert overlay.isVisible()
+    click_through = bool(overlay.windowFlags() & Qt.WindowTransparentForInput)
+    assert click_through == (not overlay.is_interactive)

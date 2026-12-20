@@ -1,11 +1,11 @@
-# 0008 Pipeline that keeps up, 16 kHz capture, model settings and transcript guards
+# 0008 Pipeline that keeps up, 16 kHz capture and transcript guards
 
 Status: proposed
-Capabilities: audio-capture, providers
+Capabilities: audio-capture
 
 ## Why
 
-Backlog from the repository review on 2026-10-21. The items are independent. The review can accept, defer or split them.
+Backlog from the repository review on 2026-10-21. The items are independent. The review can accept, defer or split them. Model IDs from the settings file (PRV-006) moved to 0010.
 
 - **Answering blocks the capture loop.**
   - `run()` calls `process_chunk` inside the capture loop (`audio_detector_gui.py:512-563`).
@@ -16,11 +16,6 @@ Backlog from the repository review on 2026-10-21. The items are independent. The
   - `get_source_config` records at `default_samplerate` (`:1333-1337`), usually 44.1 or 48 kHz.
   - Whisper works at 16 kHz and resamples anyway.
   - At 44.1 kHz WebRTC VAD cannot run (CAP-001), and every upload is 2.75 times larger than at 16 kHz.
-- **Model IDs are hard-coded.**
-  - Groq: `whisper-large-v3`, `llama-3.3-70b-versatile`, `meta-llama/llama-4-scout-17b-16e-instruct` and `llama-3.1-8b-instant` (`providers/groq_provider.py:12-13,104,159`).
-  - OpenAI: `gpt-4o` for vision, and `DEFAULT_ANSWER_MODEL` (`providers/openai_provider.py:61,111`).
-  - Ollama: `llama3.2` and `llava` (`providers/ollama_provider.py:14,71`).
-  - When a provider retires a model, as Groq does regularly, the app fails until a new release ships.
 - **Auto-correct can translate.**
   - The correction prompt requires the same word count (`providers/groq_provider.py:148-156`).
   - The worker checks only that the length stays between 0.5 and 1.5 times the original (`audio_detector_gui.py:353-362`).
@@ -55,15 +50,11 @@ Verify: test
 IF a transcript consists only of a known Whisper hallucination phrase, such as "Thank you for watching!" or "Subtitles by the Amara.org community", THEN THE worker SHALL drop it: it SHALL NOT show it, answer it, or send it as context with the next chunk.
 Verify: test
 
-#### PRV-006 Model IDs from the config file
-WHERE the config file names a model for a provider's transcription, answers, vision or correction, THE provider SHALL use that model; otherwise it SHALL use its built-in default.
-Verify: test
-
 ## Tasks
 
 - [ ] Tests for every delta, named after the requirement ID, failing before the change
 - [ ] Code change
-- [ ] Refactor without a requirement change: move the correction prompt into `providers/base.py`, then decide whether one OpenAI-compatible adapter replaces the Groq and Ollama classes. Any replacement must keep PRV-001 to PRV-005.
+- [ ] Refactor without a requirement change: move the correction prompt into `providers/base.py`, then decide whether one OpenAI-compatible adapter replaces the Groq and Ollama classes. Any replacement must keep PRV-001 to PRV-007.
 - [ ] Deltas merged into `specs/capabilities/`
 - [ ] This file moved to `specs/changes/archive/`
 

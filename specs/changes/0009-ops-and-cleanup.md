@@ -27,7 +27,7 @@ Backlog from the repository review on 2026-10-21. Only the first two items chang
   - `apply_theme_palette` sets the same application stylesheet twice (`styles.py:172,174`).
   - `AudioQuestionDetector.spec` is committed, but PyInstaller rewrites it on every `build.py` run, and CI builds with `build.py`. The committed copy dates from c7e7884 and has drifted: it lacks the `languages`, `context_manager` and `screen_capture` hidden imports, and the Windows and macOS ones.
   - `build.py` lists the app's own modules as hidden imports. PyInstaller finds them without help.
-  - `launch.sh` and `launch.bat` install the requirements only when they create the virtual environment. A dependency added later, such as `webrtcvad-wheels`, is never installed. WebRTC VAD then stays off, and only the Test Mode log says why. The two scripts also use different folders: `.venv` and `venv`.
+  - `launch.sh` and `launch.bat` use different folders for the virtual environment: `.venv` and `venv`. They also miss requirements that change later; 0010 fixes that.
 - **Dependencies and lint.**
   - PyPDF2 is deprecated and warns on every import. `pypdf` is its maintained successor and offers the same `PdfReader`.
   - CI runs only the syntax rules of ruff (`E9,F63,F7,F82`). The full pyflakes set (`--select F`) finds 16 unused imports and 3 f-strings without placeholders.
@@ -57,7 +57,7 @@ Verify: test
 - [ ] Merge `AreaSelectionWindow` into `ScreenSelector`
 - [ ] Set the stylesheet once in `apply_theme_palette`
 - [ ] Remove `AudioQuestionDetector.spec` from git and add it to `.gitignore`; drop the app's own modules from the hidden imports in `build.py`
-- [ ] Launch scripts: use `.venv` in both, and reinstall the requirements when `requirements.txt` changes
+- [ ] Launch scripts: use `.venv` in both
 - [ ] Replace PyPDF2 with pypdf in `requirements.txt` and `context_manager.py`
 - [ ] Fix the pyflakes findings, then run `ruff check --select F .` in CI and name it in `CLAUDE.md`
 - [ ] Deltas merged into `specs/capabilities/`
@@ -69,4 +69,3 @@ Verify: test
 - Manual:
   1. Build with `build.py`. Put the keys only in `~/.audio_detector.env`, and start the packaged app from the file manager. A session transcribes.
   2. Cut the network during a session, then open `~/.audio_detector.log`. The error is there, and no transcript is.
-  3. With an existing `.venv`, add a package to `requirements.txt` and run `./launch.sh`. The package gets installed.

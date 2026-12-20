@@ -70,6 +70,17 @@ def test_ans_005_failed_answer_finishes_and_is_not_kept():
     assert provider.answer_calls[-1][1:] == [{"role": "user", "content": "What is Kafka?"}]
 
 
+@pytest.mark.parametrize("tokens", [[], [" ", "\n"]], ids=["nothing", "only whitespace"])
+def test_ans_007_empty_answer_is_a_failure(tokens):
+    worker = make_worker(answer_provider=FakeProvider(tokens=tokens))
+    worker.answer_question("What is Kafka?")
+    errors = [args for args in worker.signals.of("log") if args[1] == "error"]
+    assert errors == [("Answer generation error: The model returned an empty answer.", "error")]
+    assert worker.signals.of("answer_done") == [("What is Kafka?", "")]
+    assert worker.conversation_history == []
+    assert not app.HISTORY_FILE.exists()
+
+
 @pytest.mark.parametrize("mode, mentions_code", [("coding", True), ("non_coding", False)])
 def test_ans_006_interview_type_in_prompt(mode, mentions_code):
     provider = FakeProvider()

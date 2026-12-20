@@ -15,8 +15,8 @@ PROVIDERS = {
 
 # Display names for UI
 PROVIDER_NAMES = {
-    "groq": "Groq (LLaMA 3.3 + Whisper)",
-    "openai": "OpenAI (GPT-4o-mini + Whisper)",
+    "groq": "Groq",
+    "openai": "OpenAI",
     "ollama": "Ollama (Local Models)",
 }
 

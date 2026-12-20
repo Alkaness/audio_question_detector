@@ -155,6 +155,7 @@ def test_scr_004_second_capture_while_analysing_is_refused():
     (FakeProvider(vision=False), WHITE, "does not support image analysis"),
     (FakeProvider(), None, "Failed to encode screenshot"),
     (FakeProvider(tokens=["partial"], error=RuntimeError("boom")), WHITE, "boom"),
+    (FakeProvider(tokens=[]), WHITE, "The model returned an empty answer"),
 ])
 def test_scr_005_failed_analysis_streams_error_and_finishes(provider, img, error):
     events = []

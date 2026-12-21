@@ -27,7 +27,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/ruff check --select E9,F .                          # the lint CI runs
 ```
 
-Run these and git commands as written, with nothing appended (no `; echo`, no `|| true`). The allow rules in `.claude/settings.json` match the command text. Any other command waits for a person, and a background session stalls.
+Run these and git commands as written, with nothing appended (no `; echo`, no `|| true`). The allow rules in `.claude/settings.json` match the command text. Any other command waits for a person, and a background session stalls. Reading outside the checkout waits too. In a worktree, `.venv` links to the main checkout's environment: use it only through these commands. Do not query this machine's audio devices: checks on real hardware go into a proposal's manual steps.
 
 ## Spec-driven workflow
 

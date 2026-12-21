@@ -27,6 +27,8 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/ruff check --select E9,F .                          # the lint CI runs
 ```
 
+Run these and git commands as written, with nothing appended (no `; echo`, no `|| true`). The allow rules in `.claude/settings.json` match the command text. Any other command waits for a person, and a background session stalls.
+
 ## Spec-driven workflow
 
 Behavior changes follow `specs/README.md`:
@@ -39,14 +41,24 @@ Behavior changes follow `specs/README.md`:
 
 ## Agents
 
-`/spec-implement` uses two project subagents from `.claude/agents/`:
+Project subagents in `.claude/agents/`:
 
 - `spec-test-writer` writes the failing tests from the proposal. `.claude/hooks/test_writer_paths.py` refuses its edits outside `tests/`.
 - `spec-verifier` checks the finished branch against the proposal and the definition of done. It only reads and reports.
+- `lookup` (Haiku) returns exact text with `path:line`: where code is, a function, a proposal section, the failing lines of a saved log. Use it for lookups only, never for reviews, designs or verdicts. Read a file yourself before you edit it.
 
-The main session writes the app code. Never let two agents edit `audio_detector_gui.py` at the same time: almost every change touches it. Read-only work can run in parallel: locating code, drafting two proposals, reviews.
+`/spec-implement` uses all three, and runs the `code-review` skill while the verifier runs. `/spec-batch` runs several changes at once. Each change gets its own branch, a worktree under `.claude/worktrees/` and a background session (`claude --bg`). The main session coordinates them and never edits files inside a worktree.
+
+One checkout has one writer: the session that works in it writes the app code there. Never let two agents edit the same checkout, because almost every change touches `audio_detector_gui.py`. Read-only work can run in parallel: locating code, drafting proposals, reviews.
 
 Do not use `isolation: worktree` for stacked branches. Such a worktree starts from `main`, not from the branch you are on.
+
+## Branches and pull requests
+
+- Branches are stacked: each change starts from the branch before it, and its pull request targets that branch. The user merges them in stack order with "Create a merge commit". A squash merge makes the branches above it conflict.
+- Rebase only a branch that was never pushed. A fix to a pushed branch reaches the branches above it through `git merge`, never through a rebase or a force-push.
+- Commit or push only when the user or the running command asks for it. Never merge a pull request: the user merges.
+- `gh pr edit` fails, because it calls GitHub's retired classic Projects API. Change a pull request's text with `gh api -X PATCH repos/Alkaness/audio_question_detector/pulls/N -F body=@file`.
 
 ## Testing rules
 

@@ -30,7 +30,12 @@ ENV/
 env.bak/
 venv.bak/
 build_venv/
-.venv/
+# no trailing slash: a worktree links .venv to the main checkout's
+.venv
+
+# Claude Code: batch worktrees and personal settings
+.claude/worktrees/
+.claude/settings.local.json
 
 # Environment Variables
 .env

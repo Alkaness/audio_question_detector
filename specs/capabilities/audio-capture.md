@@ -1,7 +1,7 @@
 # Audio capture and transcription
 
 Captures audio from the selected source, cuts it into chunks at pauses, skips chunks without speech and sends the rest to the transcription provider.
-Code: `AudioDetectorWorker` in `audio_detector_gui.py`; `set_default_source` and `restore_default_source` there switch the Linux default source.
+Code: `AudioDetectorWorker` in `audio_detector_gui.py`; `set_default_source` and `restore_default_source` there switch the Linux default source. `ConfigWindow.get_device_config` picks the sample rate.
 
 ## Requirements
 
@@ -32,4 +32,22 @@ Verify: test
 ### CAP-007 Default source restored
 WHERE the app runs on Linux, WHEN a session starts, THE app SHALL remember the current default source before it makes the selected source the default; WHEN the session ends or the app quits, it SHALL make the remembered source the default again.
 Known gap: if the process is killed, for example with SIGKILL, the default source stays changed.
+Verify: test
+
+### CAP-010 Transcription keeps up while answering
+WHILE an answer is being generated, THE worker SHALL keep cutting, transcribing and emitting new chunks. THE worker SHALL answer questions one at a time, in the order it detected them.
+Known gap: in Overlay Mode an error shown while an answer streams appears inside that answer, because both are drawn in the same text area. Proposal 0007 changes how answers are drawn.
+Verify: test
+
+### CAP-011 16 kHz capture
+WHEN capture starts, THE app SHALL record at 16 kHz if the device accepts that rate, and otherwise at the device's default rate.
+Verify: test
+
+### CAP-012 Corrections keep the word count
+IF the corrected text has a different number of words than the transcript, THEN THE worker SHALL keep the transcript and log at warning level that it rejected the correction.
+Known gap: a translation with the same number of words passes.
+Verify: test
+
+### CAP-013 Whisper hallucinations are dropped
+IF a transcript consists only of a known Whisper hallucination phrase, such as "Thank you for watching!" or "Subtitles by the Amara.org community", ignoring case, punctuation and spaces, THEN THE worker SHALL drop it: it SHALL NOT show it, answer it, send it as the prompt with the next chunk, or send it as earlier speech (ANS-008).
 Verify: test

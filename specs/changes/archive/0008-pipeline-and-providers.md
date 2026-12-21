@@ -1,6 +1,6 @@
 # 0008 Pipeline that keeps up, 16 kHz capture and transcript guards
 
-Status: proposed
+Status: implemented
 Capabilities: audio-capture, answer-generation
 
 ## Why
@@ -47,7 +47,7 @@ Known gap: a translation with the same number of words passes.
 Verify: test
 
 #### CAP-013 Whisper hallucinations are dropped
-IF a transcript consists only of a known Whisper hallucination phrase, such as "Thank you for watching!" or "Subtitles by the Amara.org community", ignoring case, punctuation and surrounding spaces, THEN THE worker SHALL drop it: it SHALL NOT show it, answer it, send it as the prompt with the next chunk, or send it as earlier speech (ANS-008).
+IF a transcript consists only of a known Whisper hallucination phrase, such as "Thank you for watching!" or "Subtitles by the Amara.org community", ignoring case, punctuation and spaces, THEN THE worker SHALL drop it: it SHALL NOT show it, answer it, send it as the prompt with the next chunk, or send it as earlier speech (ANS-008).
 Verify: test
 
 #### ANS-009 Ending a session stops the answer
@@ -57,13 +57,13 @@ Verify: test
 
 ## Tasks
 
-- [ ] Tests for every delta, named after the requirement ID, failing before the change
-- [ ] Test that the earlier speech sent with a question (ANS-008) is the speech before that question, also when the question waited for another answer (`test_ans_008_...`)
-- [ ] Code change
-- [ ] Collect the hallucination list. Include the Russian and Ukrainian subtitle credits Whisper is known to produce, because those are speech languages the app offers.
-- [ ] Refactor without a requirement change: move the correction prompt into `providers/base.py` and use it from the Groq and OpenAI providers
-- [ ] Deltas merged into `specs/capabilities/`
-- [ ] This file moved to `specs/changes/archive/`
+- [x] Tests for every delta, named after the requirement ID, failing before the change
+- [x] Test that the earlier speech sent with a question (ANS-008) is the speech before that question, also when the question waited for another answer (`test_ans_008_...`)
+- [x] Code change
+- [x] Collect the hallucination list. Include the Russian and Ukrainian subtitle credits Whisper is known to produce, because those are speech languages the app offers. Russian ones come from openai/whisper discussion #1873 and a list made from 13 hours of noise; no Ukrainian list is documented, so none was added.
+- [x] Refactor without a requirement change: move the correction prompt into `providers/base.py` and use it from the Groq and OpenAI providers
+- [x] Deltas merged into `specs/capabilities/`
+- [x] This file moved to `specs/changes/archive/`
 
 ## Decisions
 

@@ -732,13 +732,14 @@ class HotkeyManager:
     """Global hotkey manager with double-press detection (cross-platform)"""
 
     DOUBLE_PRESS_THRESHOLD = 0.4
+    REPEAT_TIMEOUT = 2.0  # longer than the delay before the first auto-repeat: up to 1 s on Windows, 1.8 s on macOS
 
     def __init__(self, hotkeys, on_action):
         """`hotkeys` is {action: key}. `on_action(action)` is called from the listener thread."""
         self._actions = {key: action for action, key in hotkeys.items()}
         self._on_action = on_action
         self._key_times = {}
-        self._held = set()  # keys that pynput reports as down
+        self._held = {}  # keys that pynput reports as down -> time of the last press event
         self._thread = None
         self._running = False
         self._listener = None
@@ -808,12 +809,17 @@ class HotkeyManager:
     def _on_key_press_pynput(self, key):
         """Handle pynput key press (Windows/macOS)"""
         name = self._pynput_key_name(key)
-        if name and name not in self._held:  # pynput repeats the press while a key is held
-            self._held.add(name)
+        if not name:
+            return
+        now = time.monotonic()
+        last_press = self._held.get(name)
+        self._held[name] = now
+        # pynput repeats the press while a key is held. An old press means that the release was missed.
+        if last_press is None or now - last_press >= self.REPEAT_TIMEOUT:
             self._trigger_key(name)
 
     def _on_key_release_pynput(self, key):
-        self._held.discard(self._pynput_key_name(key))
+        self._held.pop(self._pynput_key_name(key), None)
 
     # ── Cross-platform start/stop ──
     def start(self):

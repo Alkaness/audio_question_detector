@@ -162,6 +162,26 @@ def test_ui_001_held_key_is_one_press_with_pynput(monkeypatch):
     assert hits == ["kill"]
 
 
+def test_ui_001_missed_release_does_not_disable_the_key_with_pynput(monkeypatch):
+    # The listener misses a release that happens in an elevated window, for example
+    now = [100.0]
+    monkeypatch.setattr(app.time, "monotonic", lambda: now[0])
+    manager = app.HotkeyManager(DEFAULT_HOTKEYS, None)
+    presses = []
+    monkeypatch.setattr(manager, "_trigger_key", presses.append)
+    listener = start_pynput(monkeypatch, manager)
+    f3 = SimpleNamespace(name="f3")
+    listener.on_press(f3)
+    for t in (100.5, 102.3):  # repeats: each comes less than 2 s after the one before
+        now[0] = t
+        listener.on_press(f3)
+    assert presses == ["F3"]
+
+    now[0] = 107.3  # 5 s later, without a release in between
+    listener.on_press(f3)
+    assert presses == ["F3", "F3"]
+
+
 def test_ui_001_held_key_is_one_press_with_evdev(monkeypatch):
     hits = []
     manager = app.HotkeyManager(DEFAULT_HOTKEYS, hits.append)

@@ -883,13 +883,19 @@ def _get_audio_sources_linux():
               if name not in monitors and ('input' in name.lower() or 'mic' in name.lower())]
     sources = {}  # display name -> source name
     for source_name in monitors + inputs:
-        friendly = description = descriptions[source_name]
-        number = 2
-        while friendly in sources:
-            friendly = f"{description} ({number})"
-            number += 1
-        sources[friendly] = source_name
+        sources[_numbered(descriptions[source_name], sources)] = source_name
     return [(friendly, source_name, source_name) for friendly, source_name in sources.items()]
+
+
+def _numbered(name, taken):
+    """`name`, with the first free number from (2) on if it is already in `taken`."""
+    numbered = name
+    number = 2
+    while numbered in taken:
+        numbered = f"{name} ({number})"
+        number += 1
+    return numbered
+
 
 # The default source that set_default_source() replaced
 _saved_default_source = None
@@ -931,7 +937,10 @@ MME_NAME_LENGTH = 31  # MME cuts longer device names
 
 
 def _one_entry_per_device(entries):
-    """Windows: keep one of the (index, name, host API) entries each device has, WASAPI if possible (CAP-008)."""
+    """Windows: keep one of the (index, name, host API) entries each device has, WASAPI if possible (CAP-008).
+
+    WASAPI lists each device once, so its entries with equal names are different devices and all stay.
+    Other host APIs can list one device several times: WDM-KS lists pins."""
     def is_cut(entry):
         return entry[2] == 'MME' and len(entry[1]) == MME_NAME_LENGTH
 
@@ -944,13 +953,15 @@ def _one_entry_per_device(entries):
                 # Devices can share their first 31 characters: prefer one that has no entry yet
                 name = next((full for full in matches if not devices[full]), matches[0])
         devices.setdefault(name, []).append(entry)
-    return [next((entry for entry in group if entry[2] == 'Windows WASAPI'), group[0])
-            for group in sorted(devices.values())]
+    kept = []
+    for group in sorted(devices.values()):
+        kept += [entry for entry in group if entry[2] == 'Windows WASAPI'] or group[:1]
+    return kept
 
 
 def _get_audio_sources_windows():
     """Windows and macOS: get sources via sounddevice"""
-    devices = []
+    outputs, inputs = [], []  # the system audio entries come first
     try:
         entries = [(i, dev['name'], sd.query_hostapis(dev['hostapi'])['name'])
                    for i, dev in enumerate(sd.query_devices()) if dev['max_input_channels'] > 0]
@@ -958,13 +969,15 @@ def _get_audio_sources_windows():
             entries = _one_entry_per_device(entries)
         for i, name, host_api in entries:
             source_id = f"{name} [{host_api}]"
-            if any(kw in name.lower() for kw in ['stereo mix', 'loopback', 'what u hear']):
-                devices.insert(0, (f"System Audio ({name})", source_id, i))
-            else:
-                devices.append((name, source_id, i))
+            is_output = any(kw in name.lower() for kw in ['stereo mix', 'loopback', 'what u hear'])
+            friendly = f"System Audio ({name})" if is_output else name
+            if IS_WINDOWS:
+                friendly = _numbered(friendly, [device[0] for device in outputs + inputs])
+                source_id = _numbered(source_id, [device[1] for device in outputs + inputs])
+            (outputs if is_output else inputs).append((friendly, source_id, i))
     except Exception as e:
         log.warning(f"[Audio] Could not list the audio sources: {e}")
-    return devices
+    return outputs + inputs
 
 
 def _stream_settings(device):

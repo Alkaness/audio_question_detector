@@ -27,7 +27,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/ruff check --select E9,F .                          # the lint CI runs
 ```
 
-Run these and the git commands `.claude/settings.json` allows (`status`, `diff`, `log`, `show`, `add`, `commit`, `mv`, `merge`, `rebase`) as written, with nothing appended (no `; echo`, no `|| true`). The allow rules match the command text. Any other command can wait for a person, and a background session stalls: search with the Grep and Glob tools, not `git grep`, and change files with Edit and Write, not with scripts. Reading outside the checkout waits too. In a worktree, `.venv` links to the main checkout's environment: use it only through these commands. Do not query this machine's audio devices: checks on real hardware go into a proposal's manual steps.
+Run these and the git commands `.claude/settings.json` allows (`status`, `diff`, `log`, `show`, `add`, `commit`, `mv`, `merge`, `rebase`) as written, with nothing appended (no `; echo`, no `|| true`). The allow rules match the command text. Any other command can wait for a person, and a background session stalls: search with the Grep and Glob tools, or where you lack them with plain `grep -rn` and `ls` inside the checkout, not with `git grep` or `find`, and change files with Edit and Write, not with scripts. Reading outside the checkout waits too. In a worktree, `.venv` links to the main checkout's environment: use it only through these commands. Do not query this machine's audio devices: checks on real hardware go into a proposal's manual steps.
 
 ## Spec-driven workflow
 
@@ -67,6 +67,7 @@ Do not use `isolation: worktree` for stacked branches. Such a worktree starts fr
 - A bug that aborts the process (a Python exception inside a Qt virtual method such as `paintEvent`, or a running `QThread` being destroyed) must be tested with `run_isolated()` so the abort does not kill the test run.
 - Patch a method that the app passes to `QTimer.singleShot` or `connect` with a module-level function such as `do_nothing` in `tests/conftest.py`, never a lambda. PyQt keeps no reference to that function, so a timer that fires after monkeypatch restores the method calls freed memory and crashes a later test.
 - Refer to the Test Mode window as `app.TestModeWindow`. Importing the bare name into a test module makes pytest try to collect it as a test class.
+- On the Windows CI runner, offscreen Qt has no fonts and draws each character as a box: `QRawFont.pixelSize()` returns -1 and text is wider than on Linux. A test that measures text must pass there too. To see the same here, point `FONTCONFIG_FILE` at a file that holds only `<fontconfig></fontconfig>`.
 
 ## Gotchas
 

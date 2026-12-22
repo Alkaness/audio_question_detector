@@ -1,5 +1,5 @@
 """Replaces the real module in tests. Importing that one fails on Linux when no audio server is running."""
-InputStream = query_devices = None  # tests patch what they use
+InputStream = query_devices = query_hostapis = None  # tests patch what they use
 
 
 class PortAudioError(Exception):

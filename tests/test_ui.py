@@ -296,6 +296,79 @@ def test_ui_012_settings_window_shows_all_settings_on_a_tall_screen(make_config_
     assert not window.findChild(QScrollArea).verticalScrollBar().isVisible()
 
 
+def start_session_with(settings, device):
+    """Choose `device` in the settings window, then start and end a session, which saves the choice."""
+    settings.source_combo.setCurrentIndex(settings.source_combo.findData(device))
+    assert settings.source_combo.currentData() == device
+    settings.launch_mode()
+    settings.session.close()
+
+
+def test_ui_017_saved_linux_source_is_selected_after_reordering(make_config_window, start_sessions, connect_sources):
+    # The same description everywhere, so only the PulseAudio name tells the sources apart.
+    first, second, third = [(f"alsa_input.usb-{n}.mono", "USB Audio Device") for n in (1, 2, 3)]
+    connect_sources("LINUX", first, second, third)
+    start_session_with(make_config_window(), second[0])
+    connect_sources("LINUX", third, first, second)
+    combo = make_config_window().source_combo
+    assert combo.currentData() == second[0]
+    assert combo.toolTip() == combo.currentText()  # the closed list can cut the name
+    assert app.load_config()["source_name"] == second[0]
+
+
+@pytest.mark.parametrize("platform, api", [("WINDOWS", "Windows WASAPI"), ("MACOS", "Core Audio")])
+def test_ui_017_saved_device_is_selected_under_its_new_index(make_config_window, start_sessions, connect_sources,
+                                                             platform, api):
+    line, mic, array = [(name, api, 1) for name in ("Line In", "Microphone", "Microphone Array")]
+    connect_sources(platform, line, mic, array)
+    start_session_with(make_config_window(), 1)
+    connect_sources(platform, array, line, mic)
+    combo = make_config_window().source_combo
+    assert (combo.currentText(), combo.currentData()) == ("Microphone", 2)
+
+
+def test_ui_017_host_api_tells_devices_with_the_same_name_apart(make_config_window, start_sessions, connect_sources):
+    core, jack, line = ("Microphone", "Core Audio", 1), ("Microphone", "JACK", 1), ("Line In", "Core Audio", 1)
+    connect_sources("MACOS", core, jack)
+    start_session_with(make_config_window(), 1)
+    connect_sources("MACOS", line, core, jack)
+    assert make_config_window().source_combo.currentData() == 2
+
+
+def test_ui_017_start_without_any_source_keeps_the_saved_one(make_config_window, start_sessions, connect_sources,
+                                                             monkeypatch):
+    app.save_config({"source_name": "alsa_input.usb-1.mono"})
+    monkeypatch.setattr(app.ConfigWindow, "get_device_config", lambda self: None)
+    connect_sources("LINUX")
+    make_config_window().launch_mode()
+    assert app.load_config()["source_name"] == "alsa_input.usb-1.mono"
+
+
+def test_ui_017_first_source_when_the_saved_linux_source_is_gone(make_config_window, start_sessions, connect_sources):
+    monitor = ("alsa_output.pci.monitor", "Monitor of Built-in Audio")
+    builtin, usb = ("alsa_input.pci.stereo", "Built-in Audio"), ("alsa_input.usb-1.mono", "USB Audio Device")
+    connect_sources("LINUX", monitor, builtin, usb)
+    start_session_with(make_config_window(), usb[0])
+    connect_sources("LINUX", monitor, builtin)
+    assert make_config_window().source_combo.currentData() == monitor[0]
+
+
+@pytest.mark.parametrize("platform, api", [("WINDOWS", "Windows WASAPI"), ("MACOS", "Core Audio")])
+def test_ui_017_first_source_when_the_saved_device_is_gone(make_config_window, start_sessions, connect_sources,
+                                                           platform, api):
+    line, mic, array = [(name, api, 1) for name in ("Line In", "Microphone", "Microphone Array")]
+    connect_sources(platform, line, mic, array)
+    start_session_with(make_config_window(), 1)
+    connect_sources(platform, line, array)
+    assert make_config_window().source_combo.currentText() == "Line In"
+
+
+def test_ui_017_display_name_saved_by_an_older_version_selects_the_first_source(make_config_window, connect_sources):
+    app.save_config({"source_name": "Microphone"})
+    connect_sources("WINDOWS", ("Line In", "Windows WASAPI", 1), ("Microphone", "Windows WASAPI", 1))
+    assert make_config_window().source_combo.currentText() == "Line In"
+
+
 def answer_lines(overlay):
     return overlay.text_display.toPlainText().splitlines()
 

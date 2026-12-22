@@ -803,7 +803,7 @@ class HotkeyManager:
 # ═══════════════════════════════════════════════════════════════
 
 def get_audio_sources():
-    """Get list of audio sources — cross-platform"""
+    """List audio sources as (display name, identifier to save, device to open) — cross-platform"""
     if IS_LINUX:
         return _get_audio_sources_linux()
     else:
@@ -814,30 +814,31 @@ def _get_audio_sources_linux():
     if not shutil.which('pactl'):
         log.warning("[Audio] pactl command not found. Please install pulseaudio-utils or pipewire-pulse.")
         return []
-    monitor_devices = []
-    input_devices = []
+    descriptions = {}  # source name -> description
     try:
-        result = subprocess.run(['pactl', 'list', 'sources', 'short'],
-                                capture_output=True, text=True, check=True)
-        for line in result.stdout.strip().split('\n'):
-            if line:
-                parts = line.split('\t')
-                if len(parts) >= 2:
-                    source_name = parts[1]
-                    if 'monitor' in source_name.lower():
-                        if 'alsa_output' in source_name:
-                            friendly = "System Audio (Monitor)"
-                        elif 'call_monitor' in source_name:
-                            friendly = "Virtual Monitor"
-                        else:
-                            friendly = source_name
-                        monitor_devices.append((friendly, source_name))
-                    elif 'input' in source_name.lower() or 'mic' in source_name.lower():
-                        friendly = "Microphone" if 'alsa_input' in source_name else source_name
-                        input_devices.append((friendly, source_name))
-    except Exception:
-        pass
-    return monitor_devices + input_devices
+        # LC_ALL=C because pactl translates the "Name" and "Description" labels. The descriptions are UTF-8.
+        result = subprocess.run(['pactl', 'list', 'sources'], capture_output=True, check=True,
+                                encoding='utf-8', errors='replace', env={**os.environ, 'LC_ALL': 'C'})
+        for line in result.stdout.splitlines():
+            if line.startswith('\tName: '):
+                source_name = line.split(': ', 1)[1]
+                descriptions[source_name] = source_name  # until its description follows
+            elif line.startswith('\tDescription: ') and descriptions:
+                descriptions[source_name] = line.split(': ', 1)[1]
+    except Exception as e:
+        log.warning(f"[Audio] Could not list the audio sources: {e}")
+    monitors = [name for name in descriptions if 'monitor' in name.lower()]
+    inputs = [name for name in descriptions
+              if name not in monitors and ('input' in name.lower() or 'mic' in name.lower())]
+    sources = {}  # display name -> source name
+    for source_name in monitors + inputs:
+        friendly = description = descriptions[source_name]
+        number = 2
+        while friendly in sources:
+            friendly = f"{description} ({number})"
+            number += 1
+        sources[friendly] = source_name
+    return [(friendly, source_name, source_name) for friendly, source_name in sources.items()]
 
 # The default source that set_default_source() replaced
 _saved_default_source = None
@@ -874,19 +875,44 @@ def _get_default_source():
             return line.split(':', 1)[1].strip()
     return None
 
+SOURCE_ID_ROLE = Qt.UserRole + 1  # the saved identifier of a source list entry; its UserRole holds the device
+MME_NAME_LENGTH = 31  # MME cuts longer device names
+
+
+def _one_entry_per_device(entries):
+    """Windows: keep one of the (index, name, host API) entries each device has, WASAPI if possible (CAP-008)."""
+    def is_cut(entry):
+        return entry[2] == 'MME' and len(entry[1]) == MME_NAME_LENGTH
+
+    devices = {entry[1]: [] for entry in entries if not is_cut(entry)}
+    for entry in entries:
+        name = entry[1]
+        if is_cut(entry):
+            matches = [full for full in devices if full.startswith(name)]
+            if matches:
+                # Devices can share their first 31 characters: prefer one that has no entry yet
+                name = next((full for full in matches if not devices[full]), matches[0])
+        devices.setdefault(name, []).append(entry)
+    return [next((entry for entry in group if entry[2] == 'Windows WASAPI'), group[0])
+            for group in sorted(devices.values())]
+
+
 def _get_audio_sources_windows():
-    """Windows: get sources via sounddevice"""
+    """Windows and macOS: get sources via sounddevice"""
     devices = []
     try:
-        for i, dev in enumerate(sd.query_devices()):
-            if dev['max_input_channels'] > 0:
-                name = dev['name']
-                if any(kw in name.lower() for kw in ['stereo mix', 'loopback', 'what u hear']):
-                    devices.insert(0, (f"System Audio ({name})", i))
-                else:
-                    devices.append((name, i))
-    except Exception:
-        pass
+        entries = [(i, dev['name'], sd.query_hostapis(dev['hostapi'])['name'])
+                   for i, dev in enumerate(sd.query_devices()) if dev['max_input_channels'] > 0]
+        if IS_WINDOWS:
+            entries = _one_entry_per_device(entries)
+        for i, name, host_api in entries:
+            source_id = f"{name} [{host_api}]"
+            if any(kw in name.lower() for kw in ['stereo mix', 'loopback', 'what u hear']):
+                devices.insert(0, (f"System Audio ({name})", source_id, i))
+            else:
+                devices.append((name, source_id, i))
+    except Exception as e:
+        log.warning(f"[Audio] Could not list the audio sources: {e}")
     return devices
 
 
@@ -1206,6 +1232,8 @@ class ConfigWindow(QWidget):
         source_row = QHBoxLayout()
         source_row.setContentsMargins(0, 0, 0, 0)
         self.source_combo = ModernComboBox(self.theme)
+        # The closed list cuts long names, which often differ only at the end
+        self.source_combo.currentTextChanged.connect(self.source_combo.setToolTip)
         source_row.addWidget(self.source_combo)
         
         refresh_btn = ModernButton("↻", self.theme)
@@ -1430,11 +1458,9 @@ class ConfigWindow(QWidget):
 
         # Populate sources
         self.refresh_sources()
-        saved_source = self.config.get("source_name")
-        if saved_source:
-             index = self.source_combo.findText(saved_source, Qt.MatchContains)
-             if index >= 0:
-                 self.source_combo.setCurrentIndex(index)
+        index = self.source_combo.findData(self.config.get("source_name"), SOURCE_ID_ROLE)
+        if index >= 0:
+            self.source_combo.setCurrentIndex(index)
 
         # Tall enough for every setting if the screen allows (80 px leave room for the title bar), centered.
         # Nested layouts still hold the sizes from before the stylesheet applied, so recompute them first.
@@ -1502,15 +1528,16 @@ class ConfigWindow(QWidget):
     def refresh_sources(self):
         self.source_combo.clear()
         sources = get_audio_sources()
-        for friendly, source_name in sources:
-            self.source_combo.addItem(friendly, source_name)
+        for friendly, source_id, device in sources:
+            self.source_combo.addItem(friendly, device)
+            self.source_combo.setItemData(self.source_combo.count() - 1, source_id, SOURCE_ID_ROLE)
         if not sources:
             self.source_combo.addItem("No devices found", None)
 
     def get_device_config(self):
         """Returns (source_name, device_index, sample_rate) or None on error"""
         source_name = self.source_combo.currentData()
-        if not source_name:
+        if source_name is None:
             QMessageBox.warning(self, "Error", "Please select an audio source!")
             return None
 
@@ -1568,7 +1595,8 @@ class ConfigWindow(QWidget):
             "speech_language": speech_language,
             "topic": topic,
             "whisper_prompt": whisper_prompt,
-            "source_name": self.source_combo.currentText(),
+            # Without any source, keep the saved one for when its device is back
+            "source_name": self.source_combo.currentData(SOURCE_ID_ROLE) or self.config.get("source_name"),
             "theme": "light" if self.theme_toggle.isChecked() else "dark",
             "transcription_provider": tp_key,
             "answer_provider": ap_key,

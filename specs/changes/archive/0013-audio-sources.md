@@ -1,6 +1,6 @@
 # 0013 Audio sources: distinct names and an exact saved choice
 
-Status: proposed
+Status: implemented
 Capabilities: ui-sessions, audio-capture
 
 UI-017, CAP-008 and CAP-009 move here from proposal 0007 with their IDs. 0007 drops them.
@@ -55,20 +55,20 @@ Decided on 2026-12-22:
 
 ## Tasks
 
-- [ ] Tests for every delta, named after the requirement ID, failing before the change:
-  - [ ] UI-017: two sources, the second one saved, and the same sources in another order with other `sounddevice` indexes; a saved source that is gone
-  - [ ] CAP-008: one microphone under four host APIs, a device without a WASAPI entry, an MME name cut to 31 characters, and a shorter MME name that another device's name starts with, which stays a separate device
-  - [ ] CAP-009: two ALSA inputs with different descriptions, and two with the same description
-  - [ ] CAP-014: the device with index 0 is accepted, and an empty source list is still refused
-- [ ] Test support: `query_hostapis` in `tests/stubs/sounddevice.py`, and the `get_audio_sources` replacements in `tests/conftest.py:68` and `tests/test_audio_pipeline.py:192` if its return value changes
-- [ ] Code change in `audio_detector_gui.py`:
-  - [ ] `_get_audio_sources_linux`: read names and descriptions from `pactl list sources`, with `LC_ALL=C` as in `_get_default_source` (`:854-856`), because pactl translates its labels. Keep monitors first and keep the current choice of which sources to list
-  - [ ] `_get_audio_sources_windows`: one entry per device on Windows. macOS uses this function too (`:792-797`), and its list stays as it is
-  - [ ] `launch_mode` and `init_ui`: save the identifier in `source_name` and select by equality. Sessions still get the current `sounddevice` index
-  - [ ] `get_device_config`: refuse only `None`, not index 0
+- [x] Tests for every delta, named after the requirement ID, failing before the change:
+  - [x] UI-017: two sources, the second one saved, and the same sources in another order with other `sounddevice` indexes; a saved source that is gone
+  - [x] CAP-008: one microphone under four host APIs, a device without a WASAPI entry, an MME name cut to 31 characters, and a shorter MME name that another device's name starts with, which stays a separate device
+  - [x] CAP-009: two ALSA inputs with different descriptions, and two with the same description
+  - [x] CAP-014: the device with index 0 is accepted, and an empty source list is still refused
+- [x] Test support: `query_hostapis` in `tests/stubs/sounddevice.py`, and the `get_audio_sources` replacements in `tests/conftest.py:68` and `tests/test_audio_pipeline.py:192` if its return value changes
+- [x] Code change in `audio_detector_gui.py`:
+  - [x] `_get_audio_sources_linux`: read names and descriptions from `pactl list sources`, with `LC_ALL=C` as in `_get_default_source` (`:854-856`), because pactl translates its labels. Keep monitors first and keep the current choice of which sources to list
+  - [x] `_get_audio_sources_windows`: one entry per device on Windows. macOS uses this function too (`:792-797`), and its list stays as it is
+  - [x] `launch_mode` and `init_ui`: save the identifier in `source_name` and select by equality. Sessions still get the current `sounddevice` index
+  - [x] `get_device_config`: refuse only `None`, not index 0
 - [ ] Before the merge: run the Windows manual steps (1, 2, 5 and 7). If a WASAPI device refuses 16 kHz or one channel, check that the installed `sounddevice` supports `sd.WasapiSettings(auto_convert=True)`, use it both in the rate check (`:1519`) and in the capture stream (`:618-624`), and run the steps again
-- [ ] Deltas merged into `specs/capabilities/`
-- [ ] This file moved to `specs/changes/archive/`
+- [x] Deltas merged into `specs/capabilities/`
+- [x] This file moved to `specs/changes/archive/`
 
 ## Verification
 

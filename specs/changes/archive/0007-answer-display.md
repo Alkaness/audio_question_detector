@@ -1,6 +1,6 @@
 # 0007 Answer display: Markdown, font size, bounded overlay, parallel answers
 
-Status: proposed
+Status: implemented
 Capabilities: ui-sessions, screen-analysis, audio-capture
 
 ## Why
@@ -61,14 +61,20 @@ Verify: test
 
 ## Tasks
 
-- [ ] Check first, with the installed PyQt5, that Qt's Markdown import can meet UI-014: HTML shown as text (`QTextDocument.MarkdownNoHTML`), code blocks in a monospace font with their line breaks, and text sizes that follow UI-015. Record the result here.
-- [ ] Tests for every ADDED delta, named after the requirement ID, failing before the change. CAP-010 only loses its known gap: its behavior and its tests stay as they are, and UI-022 tests what the gap described.
-- [ ] Code change: UI-014 and SCR-006 in both windows, UI-015, UI-016 and UI-022 in the overlay. Points to keep:
+- [x] Check first, with the installed PyQt5, that Qt's Markdown import can meet UI-014: HTML shown as text (`QTextDocument.MarkdownNoHTML`), code blocks in a monospace font with their line breaks, and text sizes that follow UI-015. Record the result here.
+  - Result with Qt 5.15.14: it can. `MarkdownNoHTML` shows HTML as text, code blocks keep their line breaks and indentation, and heading sizes follow the window's font size.
+  - The app has to replace the font of code. Qt gives it a fixed point size, which ignores UI-015, and marks code blocks with no monospace flag.
+  - The app also has to start each question and message with a clean paragraph. `QTextEdit.append` continues the list or code block above it.
+  - Qt leaves one empty line below a code block. It stays, except at the end of an answer.
+  - Qt joins lines that a single newline separates, and numbers every list from 1, also one that continues after a code block. The app prepares the text so that line breaks and numbers stay.
+  - Inline code inside bold or italic text shows without the bold or italics. Qt drops them.
+- [x] Tests for every ADDED delta, named after the requirement ID, failing before the change. CAP-010 only loses its known gap: its behavior and its tests stay as they are, and UI-022 tests what the gap described.
+- [x] Code change: UI-014 and SCR-006 in both windows, UI-015, UI-016 and UI-022 in the overlay. Points to keep:
   - Render the text that was streamed, not the `answer` argument of `on_answer_done`. When a screen analysis fails midway, that argument holds only the error message (`screen_capture.py:221-228`), and the partial text would disappear.
   - F4 still copies the answer's Markdown source (`last_answer`, `audio_detector_gui.py:2442`).
   - A hidden overlay still collects answers (UI-020). Its tests in `tests/test_ui.py:299-338` compare exact text lines such as `A: A tree with order.`
-- [ ] Deltas merged into `specs/capabilities/`
-- [ ] This file moved to `specs/changes/archive/`
+- [x] Deltas merged into `specs/capabilities/`
+- [x] This file moved to `specs/changes/archive/`
 
 ## Verification
 

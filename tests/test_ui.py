@@ -3,13 +3,17 @@ import select
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 from PyQt5.QtCore import QEvent, QPoint, QPointF, QRect, Qt
-from PyQt5.QtGui import QMouseEvent
+from PyQt5.QtGui import QFont, QMouseEvent, QTextListFormat
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QDialog, QScrollArea
 
 import audio_detector_gui as app
-from fakes import FakeProvider, make_worker, run_isolated
+from fakes import (
+    AudioAnswer, FakeProvider, ScreenAnalysis, answer_labels, answer_view, assert_entry, is_monospace, locate,
+    make_worker, run_isolated,
+)
 from languages import get_language_names
 
 
@@ -370,3 +374,486 @@ def test_late_answer_keeps_the_stream_error_status(make_test_window):
     window.on_answer_start("What is Kafka?")
     window.on_answer_done("What is Kafka?", "A log.")
     assert window.status_label.text() == "Error / Stopped"
+
+
+# --- 0007: Markdown, font size, bounded overlay, messages during an answer ------------------------
+
+MARKDOWN = """# Heap overview
+
+Use a **binary heap** with *lazy deletion* and `heapq.heappush` on a List<int> or <b>raw tag</b> here.
+
+- push item
+- pop item
+
+1. build first
+2. drain second
+
+```python
+def top(heap):
+    if heap:
+
+        return List<int>(heap)
+```
+
+Closing words."""
+CODE_LINES = ["def top(heap):", "    if heap:", "", "        return List<int>(heap)"]
+
+PLAIN = (False, False, 0)
+
+
+@pytest.fixture(params=["overlay", "test_mode"])
+def make_window(request, make_overlay, make_test_window):
+    return make_overlay if request.param == "overlay" else make_test_window
+
+
+both_streams = pytest.mark.parametrize("stream", [AudioAnswer, ScreenAnalysis], ids=["audio", "analysis"])
+
+
+def chunks(text, size=7):
+    """Tokens that split the Markdown markers, as a model's tokens can."""
+    return [text[i:i + size] for i in range(0, len(text), size)]
+
+
+def show_answer(window, stream, text, **kwargs):
+    with stream(window, chunks(text), **kwargs):
+        pass
+
+
+def structure(cursor):
+    """(list item, monospace, heading level) of the located text."""
+    return cursor.currentList() is not None, is_monospace(cursor), cursor.blockFormat().headingLevel()
+
+
+def shown_size(view, text):
+    """The pixel size the layout really uses to draw `text`."""
+    cursor = locate(view, text)
+    view.document().size()  # finish the layout
+    block = cursor.block()
+    runs = block.layout().glyphRuns(cursor.selectionStart() - block.position(), len(text))
+    return runs[0].rawFont().pixelSize()
+
+
+@both_streams
+def test_ui_014_finished_answer_is_rendered_from_markdown(make_window, stream):
+    window = make_window()
+    window.show()
+    show_answer(window, stream, MARKDOWN)
+    view = answer_view(window)
+    text = view.toPlainText()
+    lines = text.splitlines()
+
+    assert "`" not in text and "*" not in text
+    assert "Heap overview" in lines or answer_labels(window)[1] + "Heap overview" in lines
+    for line in ("push item", "pop item", "build first", "drain second", "Closing words."):
+        assert line in lines
+    assert shown_size(view, "Heap overview") > shown_size(view, "Closing words.")
+
+    assert locate(view, "push item").currentList().format().style() == QTextListFormat.ListDisc
+    assert locate(view, "pop item").currentList().format().style() == QTextListFormat.ListDisc
+    assert locate(view, "build first").currentList().format().style() == QTextListFormat.ListDecimal
+    assert locate(view, "drain second").currentList().format().style() == QTextListFormat.ListDecimal
+    assert locate(view, "Closing words.").currentList() is None
+
+    assert locate(view, "binary heap").charFormat().fontWeight() >= QFont.Bold
+    assert locate(view, "lazy deletion").charFormat().fontItalic()
+    assert is_monospace(locate(view, "heapq.heappush"))
+    for normal in ("Use a ", "Closing words."):
+        body = locate(view, normal).charFormat()
+        assert body.fontWeight() < QFont.Bold and not body.fontItalic() and not is_monospace(locate(view, normal))
+
+    assert "\n".join(["", *CODE_LINES, ""]) in text
+    for line in filter(None, CODE_LINES):
+        assert is_monospace(locate(view, line))
+
+    # HTML shows as text
+    assert "on a List<int> or <b>raw tag</b> here." in text
+    assert locate(view, "raw tag").charFormat().fontWeight() < QFont.Bold
+
+
+@both_streams
+def test_ui_014_html_block_shows_as_text(make_window, stream):
+    window = make_window()
+    window.show()
+    show_answer(window, stream, "**Page:**\n\n<div>first cell</div>\n\n<table><tr><td>second</td></tr></table>")
+    text = answer_view(window).toPlainText()
+    assert "Page:" in text and "**" not in text
+    assert "<div>first cell</div>" in text and "<table><tr><td>second</td></tr></table>" in text
+
+
+def test_ui_014_renders_the_streamed_text_not_the_final_argument(make_window):
+    window = make_window()
+    window.show()
+    window.on_answer_start("What is a heap?")
+    for token in ("A **stream", "ed** tree."):
+        window.on_answer_token(token)
+    window.on_answer_done("What is a heap?", "Something else.")
+    assert_entry(window, "What is a heap?", "A streamed tree.")
+    assert locate(answer_view(window), "streamed").charFormat().fontWeight() >= QFont.Bold
+    assert "Something else." not in answer_view(window).toPlainText()
+
+
+def shown_lines(window, markdown):
+    """The lines of `markdown` as shown, each list item with its number or `*`."""
+    window.show()
+    show_answer(window, AudioAnswer, f"Opening.\n\n{markdown}")
+    lines = []
+    block = locate(answer_view(window), "Opening.").block().next()
+    while block.isValid():
+        items = block.textList()
+        marker = "" if items is None else "* " if items.format().style() == QTextListFormat.ListDisc else f"{items.itemText(block)} "
+        lines += (marker + block.text()).split("\u2028")
+        block = block.next()
+    return [line for line in lines if line]
+
+
+@pytest.mark.parametrize("markdown, expected", [
+    ("Time: O(n)\nSpace: **O(1):**\nEdge case: none", ["Time: O(n)", "Space: O(1):", "Edge case: none"]),
+    ("- one\n  more\n- two  \n  more", ["* one", "more", "* two", "more"]),
+    ("Title\n---\nText\n\n---\n\n| a | b |\n|---|---|\n| 1 | 2 |", ["Title", "Text", "a", "b", "1", "2"]),
+    ("```\na = 1\n\nb = 2\n```", ["a = 1", "b = 2"]),
+    ("## Closed ##\nSee [docs][1]\n\n[1]: http://localhost/", ["Closed", "See docs"]),
+], ids=["paragraph", "list", "heading, rule and table", "code", "closed heading and link target"])
+def test_ui_014_single_line_breaks_are_kept(make_window, markdown, expected):
+    assert shown_lines(make_window(), markdown) == expected
+
+
+@pytest.mark.parametrize("markdown, expected", [
+    ("1. one\n2. two\n\n```\n1. code\n```\n\n3. **three**\n4. four", ["1. one", "2. two", "1. code", "3. three", "4. four"]),
+    ("1. one\n\nText.\n\n2. two\n\n    - nested\n\n3. three", ["1. one", "Text.", "2. two", "* nested", "3. three"]),
+    ("1. one\n\n   ```\n   code\n   ```\n\n2. two", ["1. one", "code", "2. two"]),
+], ids=["code between", "text between", "code inside an item"])
+def test_ui_014_numbers_continue_after_an_interruption(make_window, markdown, expected):
+    assert shown_lines(make_window(), markdown) == expected
+
+
+def test_ui_014_heading_with_code_keeps_its_size(make_window):
+    window = make_window()
+    window.show()
+    show_answer(window, AudioAnswer, "Text.\n\n## Use `heapq` here")
+    view = answer_view(window)
+    assert shown_size(view, "Use") == shown_size(view, "here") > shown_size(view, "Text.")
+    assert shown_size(view, "heapq") > shown_size(view, "Text.")
+    assert is_monospace(locate(view, "heapq")) and not is_monospace(locate(view, "here"))
+
+
+@pytest.mark.parametrize("partial", ["```python\ndef top():", "1. Step:\n\n   ```python\n   def top():", "Use ``` here.\n\n~~~\ndef top():"],
+                         ids=["code block", "inside an item", "tildes"])
+def test_ui_014_error_after_an_open_code_block_is_not_code(make_window, partial):
+    window = make_window()
+    window.show()
+    with ScreenAnalysis(window, [partial], error=RuntimeError("connection lost")):
+        pass
+    view = answer_view(window)
+    assert is_monospace(locate(view, "def top():")) and not is_monospace(locate(view, "connection lost"))
+    assert "~~~" not in view.toPlainText() and "```python" not in view.toPlainText()
+
+
+def test_ui_014_analysis_that_fails_midway_keeps_its_partial_text(make_window):
+    window = make_window()
+    window.show()
+    with ScreenAnalysis(window, ["Use a **bin", "ary heap** here."], error=RuntimeError("connection lost")):
+        pass
+    view = answer_view(window)
+    text = view.toPlainText()
+    assert "Use a binary heap here." in text
+    assert locate(view, "binary heap").charFormat().fontWeight() >= QFont.Bold
+    assert text.count("connection lost") == 1
+
+
+@both_streams
+def test_ui_014_copy_keeps_the_markdown_source(make_overlay, stream):
+    overlay = make_overlay()
+    overlay.show()
+    show_answer(overlay, stream, MARKDOWN)
+    assert "**" not in overlay.text_display.toPlainText()
+    overlay._copy_to_clipboard()
+    assert QApplication.clipboard().text() == MARKDOWN
+
+
+@pytest.mark.parametrize("ending, last_line", [
+    ("Steps:\n\n- one\n- last item", "last item"),
+    ("Code:\n\n```python\nlast_line()\n```", "last_line()"),
+    ("Text.\n\n## Last heading", "Last heading"),
+], ids=["list", "code block", "heading"])
+@both_streams
+def test_ui_014_next_question_does_not_continue_the_formatting(make_window, stream, ending, last_line):
+    window = make_window()
+    window.show()
+    view = answer_view(window)
+    q_label, _ = answer_labels(window)
+    show_answer(window, AudioAnswer, "Opening words.", question="Opening?")
+    show_answer(window, stream, ending)
+    assert structure(locate(view, last_line)) != PLAIN  # rendered
+
+    show_answer(window, AudioAnswer, "Plain words.", question="Following?")
+    assert_entry(window, "Following?", "Plain words.")
+    for text in (f"{q_label}Following?", "Plain words."):
+        assert structure(locate(view, text)) == PLAIN
+    assert shown_size(view, "Following?") == shown_size(view, "Opening?")
+    assert shown_size(view, "Plain words.") == shown_size(view, "Opening words.")
+
+
+@pytest.mark.parametrize("ending, last_line", [
+    ("Steps:\n\n- one\n- last item", "last item"),
+    ("Code:\n\n```python\nlast_line()\n```", "last_line()"),
+], ids=["list", "code block"])
+def test_ui_014_message_after_an_answer_does_not_continue_the_formatting(make_overlay, ending, last_line):
+    overlay = make_overlay()
+    overlay.show()
+    view = overlay.text_display
+    show_answer(overlay, AudioAnswer, ending)
+    overlay.log_message("Groq request failed: 401", "error")
+    overlay._change_opacity(-0.1)
+    assert structure(locate(view, last_line)) != PLAIN  # rendered
+    assert last_line in answer_lines(overlay)
+    for message in ("Groq request failed: 401", "Opacity"):
+        assert structure(locate(view, message)) == PLAIN
+
+
+SIZED = ("Heap overview", "Use a ", "binary heap", "lazy deletion", "heapq.heappush", "push item", "drain second",
+         "def top(heap):", "return List", "Closing words.")
+
+
+@both_streams
+def test_ui_015_finished_answer_follows_the_font_size(make_overlay, stream):
+    overlay = make_overlay(config={"font_size": 16})
+    overlay.show()
+    view = overlay.text_display
+    show_answer(overlay, stream, MARKDOWN)
+    show_answer(overlay, AudioAnswer, "Newest words.", question="Newest?")
+    before = {text: shown_size(view, text) for text in SIZED}
+    assert before["Closing words."] == 16
+
+    for delta, expected in ((2, 26), (-2, 16)):  # F9, then F10
+        for _ in range(5):
+            overlay._change_font_size(delta)
+        assert shown_size(view, "Closing words.") == shown_size(view, "Newest words.") == expected
+        for text in SIZED:  # code and headings in proportion
+            assert shown_size(view, text) == pytest.approx(before[text] * expected / 16, abs=1), text
+    assert shown_size(view, "Heap overview") > 16
+    assert is_monospace(locate(view, "def top(heap):")) and is_monospace(locate(view, "heapq.heappush"))
+
+
+@both_streams
+def test_ui_015_streaming_answer_follows_the_font_size(make_overlay, stream):
+    overlay = make_overlay(config={"font_size": 16})
+    overlay.show()
+    view = overlay.text_display
+    with stream(overlay, ["Before words ", "after words\n\n```\n", "code_line()\n```"]) as answer:
+        answer.step()
+        for _ in range(5):
+            overlay._change_font_size(2)
+        assert shown_size(view, "Before words") == 26
+        answer.step()
+        assert shown_size(view, "after words") == 26
+    assert shown_size(view, "Before words") == shown_size(view, "after words") == 26
+    assert is_monospace(locate(view, "code_line()"))
+
+
+def test_ui_015_later_answers_use_the_new_size_and_follow_the_next_change(make_overlay):
+    overlay = make_overlay(config={"font_size": 16})
+    overlay.show()
+    view = overlay.text_display
+    overlay._change_font_size(2)
+    show_answer(overlay, AudioAnswer, "Later words with `later_code()`.")
+    assert shown_size(view, "Later words") == 18
+    code = shown_size(view, "later_code()")
+    for _ in range(4):
+        overlay._change_font_size(2)
+    assert shown_size(view, "Later words") == 26
+    assert shown_size(view, "later_code()") == pytest.approx(code * 26 / 18, abs=1)
+
+
+def questions_shown(overlay):
+    return [line[len("Q: "):] for line in answer_lines(overlay) if line.startswith("Q: ")]
+
+
+def long_answer(number):
+    return "\n\n".join(f"answer {number} paragraph {part} end" for part in range(12))
+
+
+def test_ui_016_keeps_the_latest_50_long_answers_whole(make_overlay):
+    overlay = make_overlay()
+    overlay.show()
+    for number in range(1, 54):
+        with AudioAnswer(overlay, [long_answer(number)], question=f"Question {number}?"):
+            pass
+    assert questions_shown(overlay) == [f"Question {number}?" for number in range(4, 54)]
+    assert answer_lines(overlay)[0] == "Q: Question 4?"
+    text = overlay.text_display.toPlainText()
+    for number in range(1, 54):
+        for part in range(12):
+            assert (f"answer {number} paragraph {part} end" in text) == (number >= 4)
+
+
+def test_ui_016_counts_audio_answers_and_analyses_alike(make_overlay):
+    overlay = make_overlay()
+    overlay.show()
+    analysis = "[Screenshot Analysis]"
+    show_answer(overlay, ScreenAnalysis, "Old analysis.")
+    for number in range(1, 50):
+        show_answer(overlay, AudioAnswer, f"Answer {number}.", question=f"Question {number}?")
+    audio = [f"Question {number}?" for number in range(1, 50)]
+    assert questions_shown(overlay) == [analysis, *audio]
+
+    show_answer(overlay, ScreenAnalysis, "New analysis.")  # removes the oldest analysis
+    assert questions_shown(overlay) == [*audio, analysis]
+    assert "Old analysis." not in overlay.text_display.toPlainText()
+
+    show_answer(overlay, ScreenAnalysis, "Newest analysis.")  # removes the oldest audio answer
+    assert questions_shown(overlay) == [*audio[1:], analysis, analysis]
+    assert answer_lines(overlay)[:2] == ["Q: Question 2?", "A: Answer 2."]
+
+
+def test_ui_016_removes_the_messages_before_the_next_question(make_overlay):
+    overlay = make_overlay()
+    overlay.show()
+    show_answer(overlay, AudioAnswer, "Answer 1.", question="Question 1?")
+    overlay.log_message("first failure", "error")
+    overlay._change_opacity(-0.1)
+    show_answer(overlay, AudioAnswer, "Answer 2.", question="Question 2?")
+    overlay.log_message("second failure", "error")
+    for number in range(3, 51):
+        show_answer(overlay, AudioAnswer, f"Answer {number}.", question=f"Question {number}?")
+    text = overlay.text_display.toPlainText()
+    assert "Q: Question 1?" in text and "first failure" in text and "Opacity" in text
+
+    show_answer(overlay, AudioAnswer, "Answer 51.", question="Question 51?")
+    lines = answer_lines(overlay)
+    assert lines[:2] == ["Q: Question 2?", "A: Answer 2."]
+    assert "second failure" in lines[2] and lines[3] == "Q: Question 3?"
+    text = overlay.text_display.toPlainText()
+    assert "first failure" not in text and "Opacity" not in text
+
+
+def test_ui_016_removed_audio_answer_stops_showing_its_tokens(make_overlay):
+    overlay = make_overlay()
+    overlay.show()
+    with AudioAnswer(overlay, ["Early ", "late ", "words."], question="Removed?") as removed:
+        removed.step()
+        for number in range(1, 51):
+            show_answer(overlay, ScreenAnalysis, f"Analysis {number}.")
+        shown = overlay.text_display.toPlainText()
+        assert "Removed?" not in shown and "Early" not in shown
+        assert "Analysis 1." in shown and "Analysis 50." in shown
+        removed.step()
+        assert overlay.text_display.toPlainText() == shown
+    assert overlay.text_display.toPlainText() == shown
+
+
+def test_ui_016_removed_analysis_stops_showing_its_tokens():
+    # Runs in its own process: the tokens arrive through queued signals, where an exception aborts the interpreter.
+    result = run_isolated("""
+        import sys
+        sys.path.insert(0, "tests")
+        from PyQt5.QtWidgets import QApplication
+        import audio_detector_gui as app
+        from fakes import AudioAnswer, FakeConfigWindow, ScreenAnalysis
+
+        qt = QApplication([])
+        app.SETPROCTITLE_AVAILABLE = False
+        app.EVDEV_AVAILABLE = True
+        app.HotkeyManager.start = lambda self: True
+        app.OverlayWindow.setup_stealth = lambda self: None
+        app.OverlayWindow.start_detection = lambda self: None
+
+        overlay = app.OverlayWindow(None, 16000, FakeConfigWindow())
+        overlay.show()
+        with ScreenAnalysis(overlay, ["Early ", "late ", "words."]) as removed:
+            removed.step()
+            for number in range(1, 51):
+                with AudioAnswer(overlay, [f"Answer {number}."], question=f"Question {number}?"):
+                    pass
+            shown = overlay.text_display.toPlainText()
+            gone = "Early" not in shown and "[Screenshot Analysis]" not in shown
+            kept = "Answer 1." in shown and "Answer 50." in shown
+            print("REMOVED WHOLE" if gone and kept else "NOT REMOVED WHOLE")
+            removed.step()
+            print("SAME WHILE STREAMING" if overlay.text_display.toPlainText() == shown else "CHANGED WHILE STREAMING")
+        print("SAME AT THE END" if overlay.text_display.toPlainText() == shown else "CHANGED AT THE END", flush=True)
+    """)
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert result.stdout.splitlines()[-3:] == ["REMOVED WHOLE", "SAME WHILE STREAMING", "SAME AT THE END"]
+
+
+def show_error(overlay):
+    overlay.log_message("Groq request failed: 401", "error")
+
+
+def capture_without_vision(overlay):
+    overlay.answer_provider = FakeProvider(vision=False)
+    overlay._capture_screen()
+
+
+def capture_black_screen(overlay):
+    overlay._launch_selector_overlay(FakeProvider())
+    overlay.selector.callback(Image.new("RGB", (40, 30), "black"))
+
+
+@pytest.mark.parametrize("show_message, message", [
+    (show_error, "Groq request failed: 401"),
+    (lambda overlay: overlay._change_font_size(2), "Font size"),
+    (lambda overlay: overlay._change_opacity(-0.1), "Opacity"),
+    (lambda overlay: overlay._copy_to_clipboard(), "No answer to copy yet"),
+    (lambda overlay: overlay._toggle_interactivity(), "Interactive Mode"),
+    (capture_without_vision, "Vision provider not available"),
+    (capture_black_screen, "screenshot is black"),
+], ids=["error", "font size", "opacity", "nothing to copy", "click-through", "no vision", "black capture"])
+@both_streams
+def test_ui_022_message_stays_outside_a_streaming_answer(make_overlay, monkeypatch, stream, show_message, message):
+    monkeypatch.setattr(app, "ScreenSelector", lambda callback: SimpleNamespace(callback=callback, show=lambda: None))
+    overlay = make_overlay()
+    overlay.show()
+    with stream(overlay, ["First half, ", "second half, ", "the end."]) as answer:
+        answer.step()
+        show_message(overlay)
+        assert message in overlay.text_display.toPlainText()
+        answer.step()
+        assert_entry(overlay, answer.question, "First half, second half, ")
+    assert_entry(overlay, answer.question, "First half, second half, the end.")
+    assert overlay.text_display.toPlainText().count(message) == 1
+
+
+@both_streams
+def test_ui_022_copy_notice_stays_outside_the_next_answer(make_overlay, stream):
+    overlay = make_overlay()
+    overlay.show()
+    show_answer(overlay, AudioAnswer, "Earlier words.", question="Earlier?")
+    with stream(overlay, ["First half, ", "second half."]) as answer:
+        answer.step()
+        overlay._copy_to_clipboard()
+    assert_entry(overlay, "Earlier?", "Earlier words.")
+    assert_entry(overlay, answer.question, "First half, second half.")
+    assert overlay.text_display.toPlainText().count("Answer copied to clipboard") == 1
+
+
+@both_streams
+def test_ui_022_message_does_not_break_a_code_block(make_overlay, stream):
+    overlay = make_overlay()
+    overlay.show()
+    view = overlay.text_display
+    with stream(overlay, ["Code:\n\n```python\nfirst = 1\n", "second = 2\n", "third = 3\n```"]) as answer:
+        answer.step()
+        show_error(overlay)
+        answer.step()
+        overlay._change_opacity(-0.1)
+    text = view.toPlainText()
+    assert "\nfirst = 1\nsecond = 2\nthird = 3" in text
+    assert "`" not in text
+    for line in ("first = 1", "second = 2", "third = 3"):
+        assert is_monospace(locate(view, line))
+    for message in ("Groq request failed: 401", "Opacity"):
+        assert text.count(message) == 1
+        assert structure(locate(view, message)) == PLAIN
+
+
+def test_ui_022_message_stays_outside_two_parallel_answers(make_overlay):
+    overlay = make_overlay()
+    overlay.show()
+    with AudioAnswer(overlay, ["A tree ", "with order."]) as audio, ScreenAnalysis(overlay, ["Use two ", "pointers."]) as analysis:
+        audio.step()
+        analysis.step()
+        show_error(overlay)
+    assert_entry(overlay, audio.question, "A tree with order.")
+    assert_entry(overlay, analysis.question, "Use two pointers.")
+    assert overlay.text_display.toPlainText().count("Groq request failed: 401") == 1

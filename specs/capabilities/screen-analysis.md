@@ -25,6 +25,10 @@ Verify: test
 WHEN a screen analysis cannot run or fails (the provider has no vision support, the image cannot be encoded, the provider raises, or the model returns no text), THE app SHALL stream the error text as the analysis answer and SHALL finish the analysis, so that the window leaves its processing state.
 Verify: test
 
+### SCR-006 Parallel answers stay apart
+WHILE an answer streams in a window, IF a screen analysis starts streaming in the same window, or the other way round, THEN THE window SHALL show each stream complete under its own heading and SHALL NOT interleave their tokens.
+Verify: test
+
 ### SCR-007 Window comes back after a capture
 WHEN a screen capture ends, because the user selected a region, cancelled, or started another capture during the selection, THE window that started it SHALL show again. IF the user hid the overlay with the hide hotkey before or during the capture, THEN THE overlay SHALL stay hidden.
 Verify: test

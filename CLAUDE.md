@@ -67,6 +67,7 @@ Do not use `isolation: worktree` for stacked branches. Such a worktree starts fr
 - A bug that aborts the process (a Python exception inside a Qt virtual method such as `paintEvent`, or a running `QThread` being destroyed) must be tested with `run_isolated()` so the abort does not kill the test run.
 - Patch a method that the app passes to `QTimer.singleShot` or `connect` with a module-level function such as `do_nothing` in `tests/conftest.py`, never a lambda. PyQt keeps no reference to that function, so a timer that fires after monkeypatch restores the method calls freed memory and crashes a later test.
 - Refer to the Test Mode window as `app.TestModeWindow`. Importing the bare name into a test module makes pytest try to collect it as a test class.
+- On the Windows CI runner, offscreen Qt has no fonts and draws each character as a box: `QRawFont.pixelSize()` returns -1 and text is wider than on Linux. A test that measures text must pass there too. To see the same here, point `FONTCONFIG_FILE` at a file that holds only `<fontconfig></fontconfig>`.
 
 ## Gotchas
 

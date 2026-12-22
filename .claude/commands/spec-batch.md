@@ -13,8 +13,8 @@ Sessions: `claude agents --json --all` lists every session with its `name`, `ses
 `jq -r 'select(.type=="assistant" and .isSidechain != true) | .message.content[]? | select(.type=="text") | .text' ~/.claude/projects/*/<sessionId>.jsonl | tail -n 40`
 `claude logs <short id>` prints the raw terminal screen, which loses spaces. Use it only to see what a waiting session asks.
 
-To wait, run this with `run_in_background`, with the batch's numbers in both patterns. It exits when none of their sessions is busy, then prints their status:
-`sleep 30; until claude agents --json | jq -e '[.[] | select((.name // "") | test("^(NNNN|NNNN)-")) | select(.status == "busy")] == []' >/dev/null; do sleep 20; done; claude agents --json --all | jq -r '.[] | select((.name // "") | test("^(NNNN|NNNN)-")) | "\(.name) \(.status) \(.sessionId)"'`
+To wait, run this with `run_in_background`, with the batch's numbers in both patterns. It exits when one of their sessions waits for a permission or none is busy, then prints their status:
+`sleep 30; until claude agents --json | jq -e '[.[] | select((.name // "") | test("^(NNNN|NNNN)-"))] | any(.status == "waiting") or all(.status != "busy")' >/dev/null; do sleep 20; done; claude agents --json --all | jq -r '.[] | select((.name // "") | test("^(NNNN|NNNN)-")) | "\(.name) \(.status) \(.sessionId)"'`
 A session that is `waiting` waits for a permission. If its task does not need the command it asks for, stop it and resume it with what to do instead. Otherwise tell the user what it asks and to answer it with `claude attach <short id>`.
 
 To send a session more work, stop it with `claude stop <short id>`, even when it is idle. Then run `(cd <worktree> && claude --bg --resume <sessionId> "<text>")` with no other flag: it continues with its saved name and options. Resuming a session that still runs, or passing any flag, starts a copy instead. Do not use `SendMessage`: a session in another permission mode holds the message until someone approves it.

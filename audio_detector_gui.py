@@ -633,7 +633,8 @@ class AudioDetectorWorker:
                 channels=CHANNELS,
                 samplerate=self.sample_rate,
                 callback=self.audio_callback,
-                blocksize=int(self.sample_rate * 0.1)
+                blocksize=int(self.sample_rate * 0.1),
+                extra_settings=_stream_settings(self.device_index)
             ):
                 buffer_chunks = []
                 buffer_len = 0
@@ -914,6 +915,14 @@ def _get_audio_sources_windows():
     except Exception as e:
         log.warning(f"[Audio] Could not list the audio sources: {e}")
     return devices
+
+
+def _stream_settings(device):
+    """`extra_settings` to open `device` with. Shared-mode WASAPI refuses 16 kHz unless it converts (CAP-011)."""
+    if IS_WINDOWS and device is not None:
+        if sd.query_hostapis(sd.query_devices(device)['hostapi'])['name'] == 'Windows WASAPI':
+            return sd.WasapiSettings(auto_convert=True)
+    return None
 
 
 PORTAL_SERVICE = "org.freedesktop.portal.Desktop"
@@ -1556,7 +1565,8 @@ class ConfigWindow(QWidget):
             device_index = source_name
 
         try:
-            sd.check_input_settings(device=device_index, channels=CHANNELS, samplerate=SAMPLE_RATE)
+            sd.check_input_settings(device=device_index, channels=CHANNELS, samplerate=SAMPLE_RATE,
+                                    extra_settings=_stream_settings(device_index))
             sample_rate = SAMPLE_RATE  # Whisper's rate, which WebRTC VAD supports too (CAP-011)
         except Exception:
             try:

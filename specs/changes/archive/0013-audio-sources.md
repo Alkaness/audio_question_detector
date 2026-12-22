@@ -66,7 +66,7 @@ Decided on 2026-12-22:
   - [x] `_get_audio_sources_windows`: one entry per device on Windows. macOS uses this function too (`:792-797`), and its list stays as it is
   - [x] `launch_mode` and `init_ui`: save the identifier in `source_name` and select by equality. Sessions still get the current `sounddevice` index
   - [x] `get_device_config`: refuse only `None`, not index 0
-- [ ] Before the merge: run the Windows manual steps (1, 2, 5 and 7). If a WASAPI device refuses 16 kHz or one channel, check that the installed `sounddevice` supports `sd.WasapiSettings(auto_convert=True)`, use it both in the rate check (`:1519`) and in the capture stream (`:618-624`), and run the steps again
+- [x] Open WASAPI devices with `sd.WasapiSettings(auto_convert=True)`, both in the rate check (`get_device_config`) and in the capture stream (`AudioDetectorWorker.run`). Applied before the Windows check, because the review of the branch stack confirmed that WASAPI refuses other rates without it. The Windows manual steps (1, 2, 5 and 7) still run before the merge
 - [x] Deltas merged into `specs/capabilities/`
 - [x] This file moved to `specs/changes/archive/`
 
@@ -75,7 +75,7 @@ Decided on 2026-12-22:
 - `.venv/bin/python -m pytest -q` and the ruff command from `CLAUDE.md`.
 - Manual, on real devices. No device was queried while this proposal was written. The Windows steps (1, 2, 5 and 7) run before the merge.
   1. On Windows, open the settings. The source list shows each microphone once, and Stereo Mix once if it is enabled. A second entry under a different WDM-KS name is the known limit of CAP-008.
-  2. On Windows, start a Test Mode session with each listed microphone and speak. The transcript appears, the log shows no stream error, and it names WebRTC VAD as the speech detection if `webrtcvad` is installed. A stream error can mean that WASAPI refused one channel. The RMS threshold because of the sample rate means that it refused 16 kHz. In both cases, apply the `auto_convert` fix from Tasks and repeat this step. A device that defaults to 48 kHz hides a refusal of 16 kHz, because WebRTC VAD supports 48 kHz too, so also check with `sd.check_input_settings(device=<index>, channels=1, samplerate=16000)`, which raises an error if the device refuses.
+  2. On Windows, start a Test Mode session with each listed microphone and speak. The transcript appears, the log shows no stream error and `Sample rate: 16000 Hz`, and it names WebRTC VAD as the speech detection if `webrtcvad` is installed. This checks that `auto_convert` works: another sample rate means that WASAPI still refused 16 kHz, and a stream error can mean that it still refused one channel. Include a device that does not default to 16 kHz, and a stereo one if you have it.
   3. On Linux with two microphones and two outputs, open the settings. Each source shows its own description, the one `pactl list sources` prints.
   4. On Linux with two microphones, choose the second one, start and stop a session, and restart the app. The second microphone is selected, and a new session hears it.
   5. Repeat step 4 on Windows, and plug in another USB microphone before the restart. The chosen microphone is still selected.

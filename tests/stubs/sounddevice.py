@@ -6,5 +6,10 @@ class PortAudioError(Exception):
     pass
 
 
+class WasapiSettings:
+    def __init__(self, exclusive=False, auto_convert=False):
+        self.auto_convert = auto_convert
+
+
 def check_input_settings(device=None, channels=None, dtype=None, extra_settings=None, samplerate=None):
     raise PortAudioError("Invalid sample rate")  # no device accepts anything unless a test patches this

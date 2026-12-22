@@ -385,9 +385,42 @@ class Device:
 def test_cap_011_records_at_16_khz_when_the_device_accepts_it(make_config_window, monkeypatch, rates, expected):
     device = Device("mic", default=44100, rates=rates)
     monkeypatch.setattr(app, "IS_LINUX", False)  # the selected source is the device itself, no pactl
+    monkeypatch.setattr(app, "IS_WINDOWS", False)  # the fake device has no host API
     monkeypatch.setattr(app.sd, "check_input_settings", device.check_input_settings)
     monkeypatch.setattr(app.sd, "query_devices", device.query_devices)
     assert make_config_window().get_device_config() == ("mic", "mic", expected)
+
+
+@pytest.mark.parametrize("platform, api, converts", [
+    ("WINDOWS", WASAPI, True), ("WINDOWS", MME, False), ("MACOS", "Core Audio", False)])
+def test_cap_011_wasapi_converts_to_16_khz(make_config_window, connect_sources, monkeypatch, platform, api, converts):
+    # Without conversion, shared-mode WASAPI refuses any rate but the device's own (48 kHz here).
+    opened = []
+
+    def open_input(extra_settings=None, samplerate=None, **kwargs):
+        opened.append((samplerate, extra_settings))
+        if api == WASAPI and samplerate != 48000 and not (extra_settings and extra_settings.auto_convert):
+            raise app.sd.PortAudioError("Invalid sample rate")
+        return contextlib.nullcontext()
+
+    settings = make_config_window()
+    connect_sources(platform, ("Microphone", api, 1))
+    settings.refresh_sources()
+    monkeypatch.setattr(app.sd, "check_input_settings", open_input)
+    monkeypatch.setattr(app.sd, "InputStream", open_input)
+    _, device_index, sample_rate = settings.get_device_config()
+    assert sample_rate == 16000
+
+    worker = make_worker(sample_rate=sample_rate)
+    worker.device_index = device_index
+    thread = threading.Thread(target=worker.run, daemon=True)
+    thread.start()
+    wait_for(lambda: len(opened) == 2)
+    worker.stop()
+    thread.join(5)
+    assert worker.signals.of("stopped") == [("stopped",)]
+    assert [rate for rate, _ in opened] == [16000, 16000]
+    assert [bool(extra and extra.auto_convert) for _, extra in opened] == [converts, converts]
 
 
 class Corrector(FakeProvider):

@@ -1,6 +1,6 @@
 # 0014 Configurable hotkeys and window sizes
 
-Status: proposed
+Status: implemented
 Capabilities: ui-sessions
 
 ## Why
@@ -46,18 +46,18 @@ Verify: test
 
 ## Tasks
 
-- [ ] Tests in `tests/test_ui.py`, named after the requirement IDs. The tests for UI-001 (changed keys), UI-013 and UI-018 fail before the change.
+- [x] Tests in `tests/test_ui.py`, named after the requirement IDs. The tests for UI-001 (changed keys), UI-013 and UI-018 fail before the change.
   - UI-001: the default keys run the same actions as today, and a changed key runs its action while the old key does nothing. The existing `test_ui_001_*` tests use the `on_double_f1` to `on_double_f12` attributes and change with them.
   - UI-013: a choice is saved and shown again, a key in use is refused with the name of its action, the settings offer exactly the keys in UI-013, both listeners pass on every one of them, and saved keys that are incomplete, unknown or used twice give the defaults.
   - UI-018: the window frame is inside the available area of a 1366×768 screen.
   - UI-019: every provider and language name fits its field at 520 px. This test guards the current behavior, so it can pass before the change. If it fails, shorten the name or make room for it in this change.
-- [ ] One table of the overlay actions with their labels and default keys. `load_config` (`audio_detector_gui.py:173-202`) gets a `hotkeys` setting with those defaults.
-- [ ] `HotkeyManager` (`:673-778`) and `setup_hotkeys` (`:2228-2245`) use the saved keys instead of the fixed ones. The evdev and pynput listeners recognize every key that the settings offer.
-- [ ] A "Hotkeys" button in the settings window opens a dialog with one key list per action. A separate dialog keeps 12 more fields out of the settings window (UI-012). A choice is saved at once and applies from the next session on.
-- [ ] `TestModeWindow.init_ui` (`:1802-1804`) limits its size to the available area, with room for the title bar, and centers the window, as `ConfigWindow` does (`:1431-1435`).
-- [ ] The README hotkey section (`README.md:245-267`) calls F1 to F12 the defaults and says where to change them and which keys are offered. Its note (`:267`) keeps the warning that the focused app receives the hotkeys too, and points to the setting instead of `0007-ux-backlog.md`.
-- [ ] Deltas merged into `specs/capabilities/ui-sessions.md`
-- [ ] This file moved to `specs/changes/archive/`
+- [x] One table of the overlay actions with their labels and default keys. `load_config` (`audio_detector_gui.py:173-202`) gets a `hotkeys` setting with those defaults.
+- [x] `HotkeyManager` (`:673-778`) and `setup_hotkeys` (`:2228-2245`) use the saved keys instead of the fixed ones. The evdev and pynput listeners recognize every key that the settings offer.
+- [x] A "Hotkeys" button in the settings window opens a dialog with one key list per action. A separate dialog keeps 12 more fields out of the settings window (UI-012). A choice is saved at once and applies from the next session on.
+- [x] `TestModeWindow.init_ui` (`:1802-1804`) limits its size to the available area, with room for the title bar, and centers the window, as `ConfigWindow` does (`:1431-1435`).
+- [x] The README hotkey section (`README.md:245-267`) calls F1 to F12 the defaults and says where to change them and which keys are offered. Its note (`:267`) keeps the warning that the focused app receives the hotkeys too, and points to the setting instead of `0007-ux-backlog.md`.
+- [x] Deltas merged into `specs/capabilities/ui-sessions.md`
+- [x] This file moved to `specs/changes/archive/`
 
 ## Verification
 

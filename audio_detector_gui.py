@@ -170,6 +170,46 @@ def esc(text):
     return html.escape(str(text)) if text else ""
 
 
+# Overlay actions: ID -> (label in the settings, default key) (UI-001)
+HOTKEY_ACTIONS = {
+    "hide": ("Hide overlay", "F1"),
+    "show": ("Show overlay", "F2"),
+    "kill": ("Quit app", "F3"),
+    "copy": ("Copy last answer", "F4"),
+    "toggle_interactive": ("Toggle click-through", "F5"),
+    "capture": ("Capture screen", "F6"),
+    "opacity_up": ("Increase opacity", "F7"),
+    "opacity_down": ("Decrease opacity", "F8"),
+    "font_up": ("Increase font size", "F9"),
+    "font_down": ("Decrease font size", "F10"),
+    "scroll_up": ("Scroll up", "F11"),
+    "scroll_down": ("Scroll down", "F12"),
+}
+
+# Keys the settings offer: name -> (evdev name, pynput name). None that normal typing presses twice (UI-013).
+HOTKEY_KEYS = {
+    **{f"F{n}": (f"KEY_F{n}", f"f{n}") for n in range(1, 13)},
+    "Insert": ("KEY_INSERT", "insert"),
+    "Home": ("KEY_HOME", "home"),
+    "End": ("KEY_END", "end"),
+    "Page Up": ("KEY_PAGEUP", "page_up"),
+    "Page Down": ("KEY_PAGEDOWN", "page_down"),
+    "Pause": ("KEY_PAUSE", "pause"),
+    "Scroll Lock": ("KEY_SCROLLLOCK", "scroll_lock"),
+}
+
+
+def default_hotkeys():
+    return {action: key for action, (_, key) in HOTKEY_ACTIONS.items()}
+
+
+def _hotkeys_usable(hotkeys):
+    """True if `hotkeys` gives every action its own offered key. The file can be edited by hand."""
+    return (isinstance(hotkeys, dict) and hotkeys.keys() == HOTKEY_ACTIONS.keys()
+            and all(key in list(HOTKEY_KEYS) for key in hotkeys.values())  # a list: the key may be unhashable
+            and len(set(hotkeys.values())) == len(hotkeys))
+
+
 def load_config():
     """Load saved settings from config file."""
     defaults = {
@@ -190,6 +230,7 @@ def load_config():
         "overlay_opacity": 0.85,
         "auto_correct": True,
         "check_updates": True,
+        "hotkeys": default_hotkeys(),  # {action: key}
     }
     try:
         if CONFIG_FILE.exists():
@@ -199,6 +240,9 @@ def load_config():
     except Exception as e:
         log.warning(f"[Config] Warning loading config: {e}")
         keep_unreadable(CONFIG_FILE)
+    if not _hotkeys_usable(defaults["hotkeys"]):
+        log.warning("[Config] The saved hotkeys are not usable. Using the default keys.")
+        defaults["hotkeys"] = default_hotkeys()
     return defaults
 
 
@@ -689,20 +733,12 @@ class HotkeyManager:
 
     DOUBLE_PRESS_THRESHOLD = 0.4
 
-    def __init__(self):
+    def __init__(self, hotkeys, on_action):
+        """`hotkeys` is {action: key}. `on_action(action)` is called from the listener thread."""
+        self._actions = {key: action for action, key in hotkeys.items()}
+        self._on_action = on_action
         self._key_times = {}
-        self.on_double_f1 = None
-        self.on_double_f2 = None
-        self.on_double_f3 = None
-        self.on_double_f4 = None
-        self.on_double_f5 = None  # Toggle mouse transparency / interactivity
-        self.on_double_f6 = None  # Screen capture
-        self.on_double_f7 = None  # Opacity up
-        self.on_double_f8 = None  # Opacity down
-        self.on_double_f9 = None  # Font size up
-        self.on_double_f10 = None # Font size down
-        self.on_double_f11 = None # Scroll up
-        self.on_double_f12 = None # Scroll down
+        self._held = set()  # keys that pynput reports as down
         self._thread = None
         self._running = False
         self._listener = None
@@ -711,9 +747,9 @@ class HotkeyManager:
         now = time.time()
         last_time = self._key_times.get(name, 0.0)
         if now - last_time < self.DOUBLE_PRESS_THRESHOLD:
-            cb = getattr(self, f"on_double_{name}", None)
-            if cb:
-                cb()
+            action = self._actions.get(name)
+            if action:
+                self._on_action(action)
             self._key_times[name] = 0.0
         else:
             self._key_times[name] = now
@@ -740,12 +776,7 @@ class HotkeyManager:
         import select as sel
         
         # Map evdev codes to key names
-        code_map = {
-            ecodes.KEY_F1: 'f1', ecodes.KEY_F2: 'f2', ecodes.KEY_F3: 'f3',
-            ecodes.KEY_F4: 'f4', ecodes.KEY_F5: 'f5', ecodes.KEY_F6: 'f6',
-            ecodes.KEY_F7: 'f7', ecodes.KEY_F8: 'f8', ecodes.KEY_F9: 'f9',
-            ecodes.KEY_F10: 'f10', ecodes.KEY_F11: 'f11', ecodes.KEY_F12: 'f12'
-        }
+        code_map = {getattr(ecodes, evdev_name): name for name, (evdev_name, _) in HOTKEY_KEYS.items()}
 
         while self._running and keyboards:
             r, _, _ = sel.select(keyboards, [], [], 0.1)
@@ -763,14 +794,26 @@ class HotkeyManager:
                             self._trigger_key(key_name)
 
     # ── Windows / macOS (pynput) ──
+    _PYNPUT_NAMES = {pynput_name: name for name, (_, pynput_name) in HOTKEY_KEYS.items()}
+    # macOS reports these keys of a PC keyboard as F14, F15 and Help, and pynput has no name for Help
+    _MACOS_KEYS = {"f14": "Scroll Lock", "f15": "Pause", 0x72: "Insert"}
+
+    def _pynput_key_name(self, key):
+        """The name in HOTKEY_KEYS of a pynput key, or None."""
+        name = getattr(key, 'name', None)
+        if IS_MACOS and (name or getattr(key, 'vk', None)) in self._MACOS_KEYS:
+            return self._MACOS_KEYS[name or key.vk]
+        return self._PYNPUT_NAMES.get(name)
+
     def _on_key_press_pynput(self, key):
         """Handle pynput key press (Windows/macOS)"""
-        try:
-            name = key.name if hasattr(key, 'name') else str(key)
-            if name and name.startswith('f'):
-                self._trigger_key(name)
-        except AttributeError:
-            pass
+        name = self._pynput_key_name(key)
+        if name and name not in self._held:  # pynput repeats the press while a key is held
+            self._held.add(name)
+            self._trigger_key(name)
+
+    def _on_key_release_pynput(self, key):
+        self._held.discard(self._pynput_key_name(key))
 
     # ── Cross-platform start/stop ──
     def start(self):
@@ -783,7 +826,8 @@ class HotkeyManager:
             self._thread = threading.Thread(target=self._listen_loop_evdev, args=(keyboards,), daemon=True)
             self._thread.start()
         elif (IS_WINDOWS or IS_MACOS) and PYNPUT_AVAILABLE:
-            self._listener = pynput_keyboard.Listener(on_press=self._on_key_press_pynput)
+            self._listener = pynput_keyboard.Listener(on_press=self._on_key_press_pynput,
+                                                      on_release=self._on_key_release_pynput)
             self._listener.daemon = True
             self._listener.start()
             log.info("[HotkeyManager] pynput listener started.")
@@ -1385,10 +1429,17 @@ class ConfigWindow(QWidget):
         self.whisper_input.setText(self.config.get("whisper_prompt", ""))
         card_layout.addWidget(self.whisper_input)
 
-        # 5. Overlay Area
+        # 5. Overlay Area & Hotkeys
+        overlay_row = QHBoxLayout()
+        overlay_row.setContentsMargins(0, 0, 0, 0)
+        overlay_row.setSpacing(12)
         self.area_btn = ModernButton("Set Overlay Area", self.theme)
         self.area_btn.clicked.connect(self.select_overlay_area)
-        card_layout.addWidget(self.area_btn)
+        overlay_row.addWidget(self.area_btn)
+        self.hotkeys_btn = ModernButton("Hotkeys", self.theme)
+        self.hotkeys_btn.clicked.connect(self.show_hotkeys)
+        overlay_row.addWidget(self.hotkeys_btn)
+        card_layout.addLayout(overlay_row)
 
         # 6. Resume & Job Description
         context_lbl = QLabel("Personalization")
@@ -1507,6 +1558,9 @@ class ConfigWindow(QWidget):
         self.hide()
         self.area_selector = AreaSelectionWindow(self)
         self.area_selector.show()
+
+    def show_hotkeys(self):
+        HotkeyDialog(self.config, self.theme, self).exec_()
 
     def check_for_updates(self):
         """Check GitHub for newer version"""
@@ -1852,8 +1906,11 @@ class TestModeWindow(AnalysisSlots, QMainWindow):
 
     def init_ui(self):
         self.setWindowTitle("Test Mode — Audio Question Detector")
-        self.setGeometry(100, 100, 950, 750)
-        
+        # Smaller on a small screen, with room for the frame and the title bar, and centered (UI-018)
+        available = QApplication.primaryScreen().availableGeometry()
+        self.resize(QSize(950, 750).boundedTo(available.size() - QSize(20, 80)))
+        self.move(available.center() - self.rect().center())
+
         self.setStyleSheet(get_stylesheet(self.theme))
 
         central = QWidget()
@@ -2145,7 +2202,7 @@ class OverlayWindow(AnalysisSlots, QWidget):
         self.worker_thread = None
         self.hotkey_manager = None
         self.is_silent = False
-        self.is_interactive = False  # Toggle mouse input pass-through (F5)
+        self.is_interactive = False  # Toggle mouse input pass-through
         self.hotkey_action.connect(self._dispatch_action, Qt.QueuedConnection)
         self.last_answer = ""
         self.overlay_font_size = self.config.get("font_size", 16)
@@ -2266,19 +2323,7 @@ class OverlayWindow(AnalysisSlots, QWidget):
         """Start the global hotkey listener. Returns False when hotkeys are unavailable."""
         if not (EVDEV_AVAILABLE or PYNPUT_AVAILABLE):
             return False
-        self.hotkey_manager = HotkeyManager()
-        self.hotkey_manager.on_double_f1 = lambda: self.hotkey_action.emit('hide')
-        self.hotkey_manager.on_double_f2 = lambda: self.hotkey_action.emit('show')
-        self.hotkey_manager.on_double_f3 = lambda: self.hotkey_action.emit('kill')
-        self.hotkey_manager.on_double_f4 = lambda: self.hotkey_action.emit('copy')
-        self.hotkey_manager.on_double_f5 = lambda: self.hotkey_action.emit('toggle_interactive')
-        self.hotkey_manager.on_double_f6 = lambda: self.hotkey_action.emit('capture')
-        self.hotkey_manager.on_double_f7 = lambda: self.hotkey_action.emit('opacity_up')
-        self.hotkey_manager.on_double_f8 = lambda: self.hotkey_action.emit('opacity_down')
-        self.hotkey_manager.on_double_f9 = lambda: self.hotkey_action.emit('font_up')
-        self.hotkey_manager.on_double_f10 = lambda: self.hotkey_action.emit('font_down')
-        self.hotkey_manager.on_double_f11 = lambda: self.hotkey_action.emit('scroll_up')
-        self.hotkey_manager.on_double_f12 = lambda: self.hotkey_action.emit('scroll_down')
+        self.hotkey_manager = HotkeyManager(self.config.get("hotkeys") or default_hotkeys(), self.hotkey_action.emit)
         return self.hotkey_manager.start()
 
     def _dispatch_action(self, action):
@@ -2398,7 +2443,7 @@ class OverlayWindow(AnalysisSlots, QWidget):
 
     def _launch_selector_overlay(self, provider):
         def on_captured(img, message=None):
-            if not self.is_silent:  # F1 during the capture keeps the overlay hidden (SCR-007)
+            if not self.is_silent:  # the hide hotkey during the capture keeps the overlay hidden (SCR-007)
                 self.show()
                 self.raise_()
             if message:
@@ -2485,6 +2530,85 @@ class OverlayWindow(AnalysisSlots, QWidget):
             self.hotkey_manager.stop()
         self.config_window.session_ended(self)
         event.accept()
+
+
+# ═══════════════════════════════════════════════════════════════
+# Hotkey Settings
+# ═══════════════════════════════════════════════════════════════
+
+class HotkeyComboBox(ModernComboBox):
+    """Changes only through its open list: each choice is saved at once, so a stray scroll must not make one."""
+
+    def wheelEvent(self, event):
+        event.ignore()
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Up, Qt.Key_Down, Qt.Key_Space, Qt.Key_F4):
+            self.showPopup()
+        else:
+            event.ignore()  # the dialog handles Escape
+
+
+class HotkeyDialog(QDialog):
+    """Lets the user choose the key of each overlay action (UI-013). Changes `config` and saves it at once."""
+
+    def __init__(self, config, theme="dark", parent=None):
+        super().__init__(parent)
+        self.config = config
+        self.setWindowTitle("Overlay Hotkeys")
+        # Block only the settings: the capture hotkey can open the region selector during a session
+        self.setWindowModality(Qt.WindowModal)
+        self.setStyleSheet(get_stylesheet(theme))
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(15)
+        layout.setContentsMargins(20, 20, 20, 20)
+
+        hint = QLabel("Press a key twice to run its action. The app in front receives the key too. "
+                      "Changes apply from the next session on.")
+        hint.setObjectName("Subtitle")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+
+        # Two columns, so that the dialog fits on small screens
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(10)
+        self.combos = {}
+        rows = len(HOTKEY_ACTIONS) // 2
+        for i, (action, (label, _)) in enumerate(HOTKEY_ACTIONS.items()):
+            combo = HotkeyComboBox(theme)
+            combo.addItems(HOTKEY_KEYS)
+            combo.setCurrentText(config["hotkeys"][action])
+            combo.activated.connect(lambda _, action=action: self._choose(action))
+            self.combos[action] = combo
+            name = QLabel(label)
+            name.setBuddy(combo)
+            grid.addWidget(name, i % rows, i // rows * 2)
+            grid.addWidget(combo, i % rows, i // rows * 2 + 1)
+        layout.addLayout(grid)
+
+        self.message = QLabel("")
+        self.message.setWordWrap(True)
+        self.message.setStyleSheet(f"color: {COLORS[theme]['danger']};")
+        layout.addWidget(self.message)
+
+        close_btn = ModernButton("Close", theme)
+        close_btn.clicked.connect(self.close)
+        layout.addWidget(close_btn)
+
+    def _choose(self, action):
+        combo = self.combos[action]
+        key = combo.currentText()
+        hotkeys = self.config["hotkeys"]
+        user = next((other for other, used in hotkeys.items() if used == key and other != action), None)
+        if user:
+            self.message.setText(f"{key} is already used for \"{HOTKEY_ACTIONS[user][0]}\".")
+            combo.setCurrentText(hotkeys[action])
+            return
+        self.message.setText("")
+        hotkeys[action] = key
+        save_config(self.config)
 
 
 # ═══════════════════════════════════════════════════════════════

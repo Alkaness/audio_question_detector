@@ -4,10 +4,10 @@ from types import SimpleNamespace
 
 import pytest
 from PIL import Image
-from PyQt5.QtCore import QEvent, QPoint, QPointF, QRect, Qt
-from PyQt5.QtGui import QFont, QMouseEvent, QTextListFormat
+from PyQt5.QtCore import QEvent, QPoint, QPointF, QRect, Qt, QTimer
+from PyQt5.QtGui import QFont, QMouseEvent, QTextListFormat, QWheelEvent
 from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QApplication, QDialog, QScrollArea
+from PyQt5.QtWidgets import QApplication, QDialog, QLabel, QScrollArea, QStyle, QStyleOptionComboBox
 
 import audio_detector_gui as app
 from fakes import (
@@ -24,34 +24,150 @@ def start_sessions(make_test_window, make_overlay, monkeypatch):
     monkeypatch.setattr(app.ConfigWindow, "get_device_config", lambda self: ("mic", None, 16000))
 
 
+# UI-001: the default key of each overlay action
+DEFAULT_HOTKEYS = {
+    "hide": "F1", "show": "F2", "kill": "F3", "copy": "F4", "toggle_interactive": "F5", "capture": "F6",
+    "opacity_up": "F7", "opacity_down": "F8", "font_up": "F9", "font_down": "F10",
+    "scroll_up": "F11", "scroll_down": "F12",
+}
+# UI-013: every key the settings offer -> its name in evdev and in pynput
+OFFERED_KEYS = {
+    **{f"F{n}": (f"KEY_F{n}", f"f{n}") for n in range(1, 13)},
+    "Insert": ("KEY_INSERT", "insert"),
+    "Home": ("KEY_HOME", "home"),
+    "End": ("KEY_END", "end"),
+    "Page Up": ("KEY_PAGEUP", "page_up"),
+    "Page Down": ("KEY_PAGEDOWN", "page_down"),
+    "Pause": ("KEY_PAUSE", "pause"),
+    "Scroll Lock": ("KEY_SCROLLLOCK", "scroll_lock"),
+}
+EVDEV_CODES = {evdev_name: code for code, (evdev_name, _) in enumerate(OFFERED_KEYS.values(), start=100)}
+
+
+class FakeKeyboard:
+    """An evdev keyboard that delivers `events` (code, value) once; None means unplugged."""
+
+    def __init__(self, events):
+        self.events = events
+
+    def read(self):
+        if self.events is None:
+            raise OSError(errno.ENODEV, "No such device")
+        yield from [SimpleNamespace(type=1, value=value, code=code) for code, value in self.events]
+        self.events = []
+
+
+def listen_evdev(monkeypatch, manager, keyboards):
+    """Run the evdev loop for three polls. Returns the keyboards that each poll watched."""
+    monkeypatch.setattr(app, "ecodes", SimpleNamespace(EV_KEY=1, **EVDEV_CODES), raising=False)
+    polls = []
+
+    def fake_select(readable, writable, failed, timeout):
+        polls.append(list(readable))
+        manager._running = len(polls) < 3
+        return list(readable), [], []
+
+    monkeypatch.setattr(select, "select", fake_select)
+    manager._running = True
+    manager._listen_loop_evdev(keyboards)
+    return polls
+
+
+class FakeListener:
+    """Stands in for pynput's Listener. The test calls on_press and on_release as pynput would."""
+
+    def __init__(self, on_press=None, on_release=None, **kwargs):
+        self.on_press = on_press
+        self.on_release = on_release
+
+    def start(self):
+        pass
+
+    def stop(self):
+        pass
+
+
+def start_pynput(monkeypatch, manager):
+    """Start `manager` as on Windows. Returns its FakeListener."""
+    monkeypatch.setattr(app, "IS_LINUX", False)
+    monkeypatch.setattr(app, "IS_WINDOWS", True)
+    monkeypatch.setattr(app, "PYNPUT_AVAILABLE", True)
+    monkeypatch.setattr(app, "pynput_keyboard", SimpleNamespace(Listener=FakeListener), raising=False)
+    assert manager.start() is True
+    return manager._listener
+
+
+def double_press(overlay, key):
+    overlay.hotkey_manager._trigger_key(key)
+    overlay.hotkey_manager._trigger_key(key)
+    QApplication.processEvents()  # the action runs in the GUI thread
+
+
 def test_ui_001_double_press_within_threshold(monkeypatch):
     now = [0.0]
     monkeypatch.setattr(app.time, "time", lambda: now[0])
     hits = []
-    manager = app.HotkeyManager()
-    manager.on_double_f1 = lambda: hits.append("f1")
-    for t in (100.0, 100.3,   # double press: fires
-              200.0, 200.5,   # too slow: nothing
-              300.0):         # single press: nothing
+    manager = app.HotkeyManager(DEFAULT_HOTKEYS, hits.append)
+    for t, key in ((100.0, "F1"), (100.3, "F1"),   # double press: fires
+                   (200.0, "F1"), (200.5, "F1"),   # too slow: nothing
+                   (300.0, "F1"),                  # single press: nothing
+                   (400.0, "F1"), (400.1, "F2")):  # two different keys: nothing
         now[0] = t
-        manager._trigger_key("f1")
-    assert hits == ["f1"]
+        manager._trigger_key(key)
+    assert hits == ["hide"]
 
 
 def test_ui_001_function_key_actions(make_overlay):
-    overlay = make_overlay()
-    expected = ["hide", "show", "kill", "copy", "toggle_interactive", "capture",
-                "opacity_up", "opacity_down", "font_up", "font_down", "scroll_up", "scroll_down"]
-    overlay.hotkey_manager.on_double_f9()
-    QApplication.processEvents()  # the action runs in the GUI thread
+    overlay = make_overlay()  # its config has no hotkeys, so the defaults apply
+    double_press(overlay, "F9")
     assert overlay.overlay_font_size == 18
 
     seen = []
     overlay.hotkey_action.disconnect()  # record the actions instead of running them
     overlay.hotkey_action.connect(lambda action: seen.append(action))
-    for number in range(1, 13):
-        getattr(overlay.hotkey_manager, f"on_double_f{number}")()
-    assert seen == expected
+    for key in DEFAULT_HOTKEYS.values():
+        double_press(overlay, key)
+    assert seen == list(DEFAULT_HOTKEYS)
+
+
+def test_ui_001_changed_key_replaces_the_old_key(make_overlay):
+    overlay = make_overlay(config={"hotkeys": {**DEFAULT_HOTKEYS, "toggle_interactive": "Pause"}})
+    double_press(overlay, "F5")
+    assert not overlay.is_interactive
+    double_press(overlay, "Pause")
+    assert overlay.is_interactive
+    double_press(overlay, "F9")  # the other keys keep their actions
+    assert overlay.overlay_font_size == 18
+
+
+def test_ui_001_held_key_is_one_press_with_pynput(monkeypatch):
+    # pynput repeats on_press while a key is held
+    now = [100.0]
+    monkeypatch.setattr(app.time, "time", lambda: now[0])
+    hits = []
+    manager = app.HotkeyManager(DEFAULT_HOTKEYS, hits.append)
+    listener = start_pynput(monkeypatch, manager)
+    f3 = SimpleNamespace(name="f3")
+    for _ in range(20):
+        listener.on_press(f3)
+        now[0] += 0.05
+    listener.on_release(f3)
+    assert hits == []
+
+    now[0] = 200.0
+    listener.on_press(f3)
+    listener.on_release(f3)
+    now[0] = 200.3
+    listener.on_press(f3)
+    assert hits == ["kill"]
+
+
+def test_ui_001_held_key_is_one_press_with_evdev(monkeypatch):
+    hits = []
+    manager = app.HotkeyManager(DEFAULT_HOTKEYS, hits.append)
+    f3 = EVDEV_CODES["KEY_F3"]
+    listen_evdev(monkeypatch, manager, [FakeKeyboard([(f3, 1), (f3, 2), (f3, 2), (f3, 0)])])  # 2: auto-repeat
+    assert hits == []
 
 
 def test_ui_002_confirm_dialog_paints():
@@ -181,40 +297,19 @@ def test_ui_006_no_readable_keyboard_means_no_hotkeys(monkeypatch):
     monkeypatch.setattr(app, "IS_LINUX", True)
     monkeypatch.setattr(app, "EVDEV_AVAILABLE", True)
     monkeypatch.setattr(app.HotkeyManager, "_find_keyboards", lambda self: [])
-    manager = app.HotkeyManager()
+    manager = app.HotkeyManager(DEFAULT_HOTKEYS, [].append)
     assert manager.start() is False and manager._thread is None
 
 
 def test_ui_007_unplugged_keyboard_is_dropped(monkeypatch):
-    codes = {f"KEY_F{n}": 58 + n for n in range(1, 13)}
-    monkeypatch.setattr(app, "ecodes", SimpleNamespace(EV_KEY=1, **codes), raising=False)
-
-    class Keyboard:
-        def __init__(self, events):
-            self.events = events  # None: unplugged
-
-        def read(self):
-            if self.events is None:
-                raise OSError(errno.ENODEV, "No such device")
-            yield from self.events
-            self.events = []
-
-    unplugged = Keyboard(None)
-    working = Keyboard([SimpleNamespace(type=1, value=1, code=codes["KEY_F1"])])
-    manager = app.HotkeyManager()
-    pressed, polls = [], []
+    unplugged = FakeKeyboard(None)
+    working = FakeKeyboard([(EVDEV_CODES["KEY_F1"], 1)])
+    manager = app.HotkeyManager(DEFAULT_HOTKEYS, [].append)
+    pressed = []
     monkeypatch.setattr(manager, "_trigger_key", pressed.append)
-
-    def fake_select(readable, writable, failed, timeout):
-        polls.append(list(readable))
-        manager._running = len(polls) < 3
-        return list(readable), [], []
-
-    monkeypatch.setattr(select, "select", fake_select)
-    manager._running = True
-    manager._listen_loop_evdev([unplugged, working])
+    polls = listen_evdev(monkeypatch, manager, [unplugged, working])
     assert polls[1] == [working]
-    assert pressed == ["f1"]
+    assert pressed == ["F1"]
 
 
 def test_ui_008_interview_type_is_remembered(make_config_window, start_sessions):
@@ -367,6 +462,240 @@ def test_ui_017_display_name_saved_by_an_older_version_selects_the_first_source(
     app.save_config({"source_name": "Microphone"})
     connect_sources("WINDOWS", ("Line In", "Windows WASAPI", 1), ("Microphone", "Windows WASAPI", 1))
     assert make_config_window().source_combo.currentText() == "Line In"
+
+
+def choose(combo, text):
+    """Pick an entry from the open list of a combo box, as a user does."""
+    index = combo.findText(text)
+    assert index >= 0, f"{text} is not offered"
+    combo.showPopup()
+    combo.view().setCurrentIndex(combo.model().index(index, combo.modelColumn()))
+    QTest.keyClick(combo.view(), Qt.Key_Return)
+    QApplication.processEvents()
+
+
+def chosen_keys(dialog):
+    return {action: combo.currentText() for action, combo in dialog.combos.items()}
+
+
+def test_ui_013_dialog_offers_exactly_the_listed_keys_for_every_action():
+    dialog = app.HotkeyDialog(app.load_config())
+    assert chosen_keys(dialog) == DEFAULT_HOTKEYS
+    for combo in dialog.combos.values():
+        assert [combo.itemText(i) for i in range(combo.count())] == list(OFFERED_KEYS)
+        assert not combo.isEditable()
+    action_labels = [label for label, _ in app.HOTKEY_ACTIONS.values()]
+    assert len(set(action_labels)) == len(DEFAULT_HOTKEYS)
+    shown = [label.text() for label in dialog.findChildren(QLabel)]
+    assert [label for label in action_labels if not any(label in text for text in shown)] == []
+
+
+def test_ui_013_choice_is_saved_at_once_and_shown_again():
+    config = app.load_config()
+    dialog = app.HotkeyDialog(config)
+    dialog.show()
+    choose(dialog.combos["toggle_interactive"], "Pause")
+    expected = {**DEFAULT_HOTKEYS, "toggle_interactive": "Pause"}
+    assert config["hotkeys"] == expected
+    assert app.load_config()["hotkeys"] == expected
+
+    choose(dialog.combos["hide"], "F5")  # free now
+    expected["hide"] = "F5"
+    assert app.load_config()["hotkeys"] == expected
+    dialog.close()
+    assert chosen_keys(app.HotkeyDialog(app.load_config())) == expected
+
+
+def test_ui_013_key_in_use_is_refused_with_the_name_of_its_action():
+    config = app.load_config()
+    dialog = app.HotkeyDialog(config)
+    dialog.show()
+    show_label = app.HOTKEY_ACTIONS["show"][0]
+    choose(dialog.combos["hide"], "F1")  # its own key: nothing to refuse
+    assert show_label not in dialog.message.text()
+
+    choose(dialog.combos["hide"], "F2")
+    assert show_label in dialog.message.text() and dialog.message.isVisible()
+    assert chosen_keys(dialog) == DEFAULT_HOTKEYS
+    assert config["hotkeys"] == DEFAULT_HOTKEYS
+    assert app.load_config()["hotkeys"] == DEFAULT_HOTKEYS
+    dialog.close()
+
+
+def test_ui_013_choice_in_the_settings_window_applies_to_the_next_session(make_config_window, start_sessions, monkeypatch):
+    dialogs = []
+
+    def choose_pause(dialog):  # instead of the modal exec_()
+        dialogs.append(dialog)
+        dialog.show()
+        choose(dialog.combos["toggle_interactive"], "Pause")
+        dialog.close()
+
+    settings = make_config_window()
+    button = settings.hotkeys_btn
+    monkeypatch.setattr(app.HotkeyDialog, "exec_", choose_pause)
+    button.click()
+    assert len(dialogs) == 1
+    settings._tray_launch(1)  # tray: Start Overlay Mode
+    overlay = settings.session
+    double_press(overlay, "F5")
+    assert not overlay.is_interactive
+    double_press(overlay, "Pause")
+    assert overlay.is_interactive
+    # Starting a session saves the settings
+    assert app.load_config()["hotkeys"] == {**DEFAULT_HOTKEYS, "toggle_interactive": "Pause"}
+
+
+def hotkeys_using(key):
+    """Usable hotkeys that contain `key`: the defaults, or the defaults with `key` for the capture."""
+    return DEFAULT_HOTKEYS if key in DEFAULT_HOTKEYS.values() else {**DEFAULT_HOTKEYS, "capture": key}
+
+
+def test_ui_013_evdev_listener_recognizes_every_offered_key(monkeypatch):
+    ran, expected = {}, {}
+    for key, (evdev_name, _) in OFFERED_KEYS.items():
+        hotkeys = hotkeys_using(key)
+        expected[key] = [action for action, used in hotkeys.items() if used == key]
+        ran[key] = []
+        code = EVDEV_CODES[evdev_name]
+        listen_evdev(monkeypatch, app.HotkeyManager(hotkeys, ran[key].append),
+                     [FakeKeyboard([(code, 1), (code, 0), (code, 1), (code, 0)])])
+    assert ran == expected
+
+
+def test_ui_013_pynput_listener_recognizes_every_offered_key(monkeypatch):
+    ran, expected = {}, {}
+    for key, (_, pynput_name) in OFFERED_KEYS.items():
+        hotkeys = hotkeys_using(key)
+        expected[key] = [action for action, used in hotkeys.items() if used == key]
+        ran[key] = []
+        listener = start_pynput(monkeypatch, app.HotkeyManager(hotkeys, ran[key].append))
+        # Not offered: a letter (no name), Space, and None, which pynput sends for an unknown key
+        for pressed in (SimpleNamespace(char="f"), SimpleNamespace(name="space"), None,
+                        SimpleNamespace(name=pynput_name)):
+            for _ in range(2):
+                listener.on_press(pressed)
+                listener.on_release(pressed)
+    assert ran == expected
+
+
+def test_ui_013_pynput_listener_recognizes_the_pc_keys_on_macos(monkeypatch):
+    # macOS reports Scroll Lock and Pause of a PC keyboard as F14 and F15, and Insert only by its key code
+    monkeypatch.setattr(app, "IS_MACOS", True)
+    hotkeys = {**DEFAULT_HOTKEYS, "hide": "Scroll Lock", "show": "Pause", "copy": "Insert"}
+    ran = []
+    listener = start_pynput(monkeypatch, app.HotkeyManager(hotkeys, ran.append))
+    for pressed in (SimpleNamespace(name="f14"), SimpleNamespace(name="f15"), SimpleNamespace(vk=0x72, char=None)):
+        for _ in range(2):
+            listener.on_press(pressed)
+            listener.on_release(pressed)
+    assert ran == ["hide", "show", "copy"]
+
+
+def test_ui_013_closed_key_list_changes_only_through_the_open_list():
+    config = app.load_config()
+    dialog = app.HotkeyDialog(config)
+    dialog.show()
+    combo = dialog.combos["scroll_down"]
+    center = QPointF(combo.rect().center())
+    wheel = QWheelEvent(center, QPointF(combo.mapToGlobal(center.toPoint())), QPoint(), QPoint(0, -120),
+                        Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+    QApplication.sendEvent(combo, wheel)
+    for key in (Qt.Key_End, Qt.Key_PageDown, Qt.Key_P):
+        QTest.keyClick(combo, key)
+    assert config["hotkeys"] == DEFAULT_HOTKEYS
+    assert chosen_keys(dialog) == DEFAULT_HOTKEYS
+
+    QTest.keyClick(combo, Qt.Key_Down)
+    assert combo.view().isVisible()  # so that the keyboard can get past the used keys
+    combo.hidePopup()
+    dialog.close()
+
+
+def test_ui_013_open_dialog_blocks_only_the_settings_window(make_config_window, monkeypatch):
+    # The capture hotkey can open the region selector, which needs the mouse, while the dialog is open
+    modality = []
+
+    def look_and_close(dialog):
+        modality.append(dialog.windowModality())
+        dialog.reject()
+
+    opened = app.HotkeyDialog.exec_
+
+    def exec_and_look(dialog):
+        QTimer.singleShot(0, lambda: look_and_close(dialog))
+        return opened(dialog)
+
+    monkeypatch.setattr(app.HotkeyDialog, "exec_", exec_and_look)
+    make_config_window().hotkeys_btn.click()
+    assert modality == [Qt.WindowModal]
+
+
+def test_ui_013_default_keys_without_saved_keys():
+    app.save_config({"topic": "Kafka"})  # as saved by an older version
+    config = app.load_config()
+    assert config.get("hotkeys") == DEFAULT_HOTKEYS
+    config["hotkeys"]["hide"] = "Insert"  # not saved, so the next load still gives the defaults
+    assert app.load_config()["hotkeys"] == DEFAULT_HOTKEYS
+
+
+@pytest.mark.parametrize("saved", [
+    {},
+    {action: key for action, key in DEFAULT_HOTKEYS.items() if action != "copy"},
+    {**DEFAULT_HOTKEYS, "hide": "Space"},
+    {**DEFAULT_HOTKEYS, "hide": ["F1"]},
+    {**DEFAULT_HOTKEYS, "hide": "F2"},
+    ["F1"],
+    None,
+], ids=["empty", "incomplete", "unknown key", "key is a list", "key used twice", "not a dict", "null"])
+def test_ui_013_broken_saved_keys_give_the_defaults(saved):
+    app.save_config({"topic": "Kafka", "hotkeys": saved})
+    config = app.load_config()
+    assert config["hotkeys"] == DEFAULT_HOTKEYS
+    assert config["topic"] == "Kafka"  # the other settings stay
+
+
+@pytest.mark.parametrize("available", [
+    QRect(0, 0, 1366, 768),
+    QRect(0, 32, 1366, 736),
+    QRect(1920, 0, 1366, 768),
+], ids=["whole screen", "panel at the top", "right of another screen"])
+def test_ui_018_test_mode_fits_a_small_screen(make_test_window, monkeypatch, available):
+    screen = SimpleNamespace(availableGeometry=lambda: available)
+    monkeypatch.setattr(app.QApplication, "primaryScreen", staticmethod(lambda: screen))
+    window = make_test_window()
+    window.show()
+    QApplication.processEvents()
+    assert available.contains(window.frameGeometry())
+    # The offscreen platform draws no title bar, so check that a 30 px one fits above the window
+    assert available.contains(window.geometry().adjusted(0, -30, 0, 0))
+
+
+def name_width(combo):
+    """The width that a combo box has for the text of its selected entry."""
+    if combo.isEditable():
+        return combo.lineEdit().contentsRect().width() - 4  # QLineEdit keeps 2 px free on each side
+    option = QStyleOptionComboBox()
+    combo.initStyleOption(option)
+    return combo.style().subControlRect(
+        QStyle.CC_ComboBox, option, QStyle.SC_ComboBoxEditField, combo).width()
+
+
+def test_ui_019_provider_and_language_names_fit_at_the_default_width(make_config_window):
+    window = make_config_window()
+    window.show()
+    QApplication.processEvents()
+    assert window.width() == 520
+    cut_off = []
+    for combo in (window.tp_combo, window.ap_combo, window.speech_lang_combo, window.lang_combo):
+        assert combo.count() > 1
+        field = QRect(combo.mapTo(window.settings_card, QPoint(0, 0)), combo.size())
+        assert window.settings_card.rect().contains(field)
+        metrics = (combo.lineEdit() if combo.isEditable() else combo).fontMetrics()
+        for i in range(combo.count()):
+            if metrics.horizontalAdvance(combo.itemText(i)) > name_width(combo):
+                cut_off.append((combo.itemText(i), metrics.horizontalAdvance(combo.itemText(i)), name_width(combo)))
+    assert cut_off == []
 
 
 def answer_lines(overlay):

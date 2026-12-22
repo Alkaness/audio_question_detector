@@ -847,7 +847,13 @@ def shown_size(view, text):
     view.document().size()  # finish the layout
     block = cursor.block()
     runs = block.layout().glyphRuns(cursor.selectionStart() - block.position(), len(text))
-    return runs[0].rawFont().pixelSize()
+    font = runs[0].rawFont()
+    size = font.pixelSize()
+    if size < 0 and font.isValid() and not font.familyName():
+        # Without any font (Windows offscreen), Qt draws boxes as high as the font size and reports no pixel size
+        size = font.ascent()
+    assert size > 0, f"Qt reports no drawn size for {text!r}: {size}"
+    return size
 
 
 @both_streams

@@ -681,7 +681,22 @@ def name_width(combo):
         QStyle.CC_ComboBox, option, QStyle.SC_ComboBoxEditField, combo).width()
 
 
-def test_ui_019_provider_and_language_names_fit_at_the_default_width(make_config_window):
+@pytest.mark.parametrize("font_px, openai_name", [
+    (14, "OpenAI"),  # as in the app
+    (17, "OpenAI"),  # stands for a platform with wider fonts
+    (17, "OpenAI (Cloud Models)"),  # two long names, which do not fit side by side
+])
+def test_ui_019_provider_and_language_names_fit_at_the_default_width(make_config_window, monkeypatch,
+                                                                     font_px, openai_name):
+    update_style = app.ModernComboBox.update_style
+
+    def update_style_with_font(combo):
+        update_style(combo)
+        assert "font-size: 14px" in combo.styleSheet()
+        combo.setStyleSheet(combo.styleSheet().replace("font-size: 14px", f"font-size: {font_px}px"))
+
+    monkeypatch.setattr(app.ModernComboBox, "update_style", update_style_with_font)
+    monkeypatch.setitem(app.PROVIDER_NAMES, "openai", openai_name)
     window = make_config_window()
     window.show()
     QApplication.processEvents()

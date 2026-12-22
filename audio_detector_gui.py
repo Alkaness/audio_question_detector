@@ -1527,6 +1527,12 @@ class ConfigWindow(QWidget):
         self.ensurePolished()
         for layout in self.findChildren(QLayout):
             layout.invalidate()
+        # Two fields whose names do not fit side by side go one below the other (UI-019)
+        row_width = (520 - 2 * 24 - 2 * 20 - 2  # the margins of the window and the card, and the card's border
+                     - scroll.verticalScrollBar().sizeHint().width())
+        for row in (row3, lang_row):
+            if row.minimumSize().width() > row_width:
+                row.setDirection(QHBoxLayout.TopToBottom)
         available = QApplication.primaryScreen().availableGeometry()
         full_height = (self.minimumSizeHint().height() - scroll.minimumSizeHint().height()
                        + self.settings_card.minimumSizeHint().height())

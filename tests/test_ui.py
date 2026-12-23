@@ -450,6 +450,41 @@ def test_ui_017_host_api_tells_devices_with_the_same_name_apart(make_config_wind
     assert make_config_window().source_combo.currentData() == 2
 
 
+def test_ui_017_second_windows_device_with_the_same_name_is_selected_again(make_config_window, start_sessions,
+                                                                           connect_sources):
+    line, headset = ("Line In", "Windows WASAPI", 1), ("Headset", "Windows WASAPI", 1)
+    connect_sources("WINDOWS", headset, headset)
+    start_session_with(make_config_window(), 1)
+    connect_sources("WINDOWS", line, headset, headset)
+    assert make_config_window().source_combo.currentData() == 2
+
+
+def test_ui_017_windows_identifier_without_a_number_selects_the_first_of_two(make_config_window, connect_sources):
+    line, headset = ("Line In", "Windows WASAPI", 1), ("Headset", "Windows WASAPI", 1)
+    app.save_config({"source_name": "Headset [Windows WASAPI]"})  # as saved by older versions
+    connect_sources("WINDOWS", line, headset, headset)
+    combo = make_config_window().source_combo
+    assert [combo.itemData(i) for i in range(combo.count())] == [0, 1, 2]
+    assert combo.currentData() == 1
+
+
+def test_ui_017_first_source_when_the_saved_second_windows_device_is_gone(make_config_window, start_sessions,
+                                                                          connect_sources):
+    line, headset = ("Line In", "Windows WASAPI", 1), ("Headset", "Windows WASAPI", 1)
+    connect_sources("WINDOWS", line, headset, headset)
+    start_session_with(make_config_window(), 2)
+    connect_sources("WINDOWS", line, headset)
+    assert make_config_window().source_combo.currentText() == "Line In"
+
+
+def test_ui_017_first_of_two_macos_devices_with_the_same_name_is_selected(make_config_window, start_sessions,
+                                                                          connect_sources):
+    line, headset = ("Line In", "Core Audio", 1), ("Headset", "Core Audio", 1)
+    connect_sources("MACOS", line, headset, headset)
+    start_session_with(make_config_window(), 2)
+    assert make_config_window().source_combo.currentData() == 1
+
+
 def test_ui_017_start_without_any_source_keeps_the_saved_one(make_config_window, start_sessions, connect_sources,
                                                              monkeypatch):
     app.save_config({"source_name": "alsa_input.usb-1.mono"})

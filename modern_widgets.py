@@ -3,9 +3,9 @@ import re
 from PyQt5.QtWidgets import (
     QPushButton, QLineEdit, QCheckBox, QFrame, QGraphicsDropShadowEffect,
     QHBoxLayout, QLabel, QComboBox, QStyledItemDelegate,
-    QDialog, QVBoxLayout, QTextEdit
+    QDialog, QVBoxLayout, QTextEdit, QStyle, QStyleOptionComboBox
 )
-from PyQt5.QtCore import Qt, QPropertyAnimation, QEasingCurve, pyqtProperty, QPoint
+from PyQt5.QtCore import Qt, QPropertyAnimation, QEasingCurve, pyqtProperty, QPoint, QRect, QSize
 from PyQt5.QtGui import (
     QColor, QFont, QPainter, QTextBlockFormat, QTextCharFormat, QTextCursor,
     QTextDocument, QTextDocumentFragment, QTextFormat
@@ -361,6 +361,20 @@ class ModernComboBox(QComboBox):
         self.setFixedHeight(36)
         self.setItemDelegate(QStyledItemDelegate())
         self.update_style()
+
+    def sizeHint(self):
+        """At least as wide as the longest entry needs. Qt's hint measures the ink, which can be narrower (UI-019)."""
+        option = QStyleOptionComboBox()
+        self.initStyleOption(option)
+        option.rect = QRect(0, 0, 1000, self.height())  # any width: only the space around the text matters
+        field = self.style().subControlRect(QStyle.CC_ComboBox, option, QStyle.SC_ComboBoxEditField, self)
+        around = 1000 - field.width() + (4 if self.isEditable() else 0)  # QLineEdit keeps 2 px free on each side
+        metrics = self.fontMetrics()
+        text = max((metrics.horizontalAdvance(self.itemText(i)) for i in range(self.count())), default=0)
+        return super().sizeHint().expandedTo(QSize(text + around, 0))
+
+    def minimumSizeHint(self):
+        return super().minimumSizeHint().expandedTo(self.sizeHint())
 
     def update_style(self):
         c = COLORS[self.theme]

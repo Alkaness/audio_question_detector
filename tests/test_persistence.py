@@ -281,6 +281,7 @@ def test_per_007_console_messages_go_through_the_logger():
 
 def test_per_007_startup_warnings_go_to_the_log_file():
     # Runs main() in its own process; the settings window quits the app as soon as it is shown.
+    app.KEY_FILE.write_bytes(b"\xff\xff\xff")
     result = run_isolated(f"""
         import os
         from pathlib import Path
@@ -288,6 +289,7 @@ def test_per_007_startup_warnings_go_to_the_log_file():
         import audio_detector_gui as app
 
         app.LOG_FILE = Path({str(app.LOG_FILE)!r})
+        app.DOTENV_FILE, app.KEY_FILE = "", Path({str(app.KEY_FILE)!r})
         app.IS_LINUX, app.EVDEV_AVAILABLE = True, False
         os.environ["XDG_SESSION_TYPE"] = "wayland"
         app.portal_available = lambda: False
@@ -297,7 +299,7 @@ def test_per_007_startup_warnings_go_to_the_log_file():
         app.main()
     """)
     assert result.returncode == 0, result.stderr[-2000:]
-    for text in ("evdev not installed", "Wayland session detected", "No API keys set"):
+    for text in (str(app.KEY_FILE), "evdev not installed", "Wayland session detected", "No API keys set"):
         assert len(log_lines_with(text)) == 1, text
 
 
@@ -422,6 +424,37 @@ def test_per_008_an_empty_variable_in_the_environment_is_kept(monkeypatch):
     write_env_file(app.KEY_FILE, GROQ_API_KEY="gsk_fake_key_file")
     app.load_api_keys()
     assert os.environ.get("GROQ_API_KEY") == ""
+
+
+@pytest.mark.parametrize("encoding, mark", [
+    ("utf-16-le", b"\xff\xfe"),  # what > writes in Windows PowerShell 5
+    ("utf-16-be", b"\xfe\xff"),
+    ("utf-8", b"\xef\xbb\xbf"),
+])
+def test_per_008_key_files_with_a_byte_order_mark_are_read(monkeypatch, caplog, encoding, mark):
+    monkeypatch.delenv("GROQ_API_KEY")
+    app.KEY_FILE.write_bytes(mark + "GROQ_API_KEY=gsk_fake_key_file\r\n".encode(encoding))
+    app.load_api_keys()
+    assert os.environ.get("GROQ_API_KEY") == "gsk_fake_key_file"
+    assert caplog.records == []  # nor does the missing .env log anything
+
+
+@pytest.mark.parametrize("content", [
+    b"\xff\xff\xff", "GROQ_API_KEY=gsk_fake_dotenv\n".encode("utf-16-le"), None,
+], ids=["not text", "utf-16 without a byte order mark", "a folder"])
+def test_per_008_an_unreadable_file_is_logged_and_skipped(monkeypatch, tmp_path, caplog, content):
+    monkeypatch.delenv("GROQ_API_KEY")
+    dotenv = tmp_path / "project.env"
+    monkeypatch.setattr(app, "DOTENV_FILE", str(dotenv))
+    if content is None:
+        dotenv.mkdir()  # reading it raises an OSError
+    else:
+        dotenv.write_bytes(content)
+    write_env_file(app.KEY_FILE, GROQ_API_KEY="gsk_fake_key_file")
+    app.load_api_keys()
+    assert os.environ.get("GROQ_API_KEY") == "gsk_fake_key_file"
+    assert [record.levelname for record in caplog.records] == ["WARNING"]
+    assert str(dotenv) in caplog.text and "gsk_fake" not in caplog.text
 
 
 @pytest.mark.parametrize("packaged", [False, True], ids=["from source", "packaged"])

@@ -44,13 +44,14 @@ THE app SHALL write each warning and error that it prints to the console or show
 Verify: test
 
 #### PER-008 API key file
-THE app SHALL read API keys from the environment, then from `.env` (searched from the script's folder when run from source, from the working directory when packaged), then from `~/.audio_detector.env`. A key found in an earlier source SHALL NOT be replaced by a later one. An empty value in `.env` or `~/.audio_detector.env` SHALL count as no key. IF the selected provider has no key, THEN the error shown when a session starts SHALL name `~/.audio_detector.env`.
+THE app SHALL read API keys from the environment, then from `.env` (searched from the script's folder when run from source, from the working directory when packaged), then from `~/.audio_detector.env`. A key found in an earlier source SHALL NOT be replaced by a later one. An empty value in `.env` or `~/.audio_detector.env` SHALL count as no key. THE app SHALL read both files as UTF-8, with or without a byte order mark, or as UTF-16 with a byte order mark. IF a file exists but cannot be read, THEN THE app SHALL log a warning that names the file and go on without it. IF the selected provider has no key, THEN the error shown when a session starts SHALL name `~/.audio_detector.env`.
 Known limit: a variable set in the environment counts even when it is empty.
 Verify: test
 
 ## Changed in the code review, before the merge
 
 - **PER-008: an empty value in `.env` or `~/.audio_detector.env` counts as no key.** A line such as `GROQ_API_KEY=` in `.env` set the variable to an empty string, and `load_dotenv` never replaces a variable that exists. The key in `~/.audio_detector.env` was ignored, while the error at session start told the user to put the key there. `load_api_keys()` now sets only non-empty values. An empty variable in the environment still counts as set: the tests rely on it to keep the real `.env` out.
+- **PER-008: a key file in UTF-16 is read, and an unreadable one no longer stops the app.** In Windows PowerShell 5, `>` writes UTF-16, so the `echo` example in the README made a file that python-dotenv cannot decode. The app crashed at import, without a message in the packaged app. `load_api_keys()` now decodes the files itself, and logs a warning and skips a file that it cannot read. `main()` calls it a second time, after `setup_logging()`, because the first call runs at import, before the log file is set up. The second call replaces no key.
 - **PER-007: three messages in session windows did not reach the log file.** They were a failed screen analysis in both modes, and in the overlay a provider without vision and a black screenshot. The code wrote them to the window without `log_message`. They are now logged as errors, and what the windows show is unchanged. The requirement text did not change.
 
 ## Open questions

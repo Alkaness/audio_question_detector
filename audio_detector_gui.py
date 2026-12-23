@@ -6,10 +6,10 @@ Multi-window architecture: Config → Test Mode / Overlay Mode
 """
 
 import sys, os, time, queue, threading, subprocess, html, shutil
-import wave, json, platform, logging
+import wave, json, platform, logging, codecs
 from logging.handlers import RotatingFileHandler
 from collections import deque
-from io import BytesIO
+from io import BytesIO, StringIO
 from datetime import datetime
 from pathlib import Path
 import requests  # For auto-update check
@@ -115,11 +115,21 @@ def load_api_keys():
     """The environment, then .env, then ~/.audio_detector.env: a later source never replaces a key (PER-008).
 
     An empty value in a file counts as no key. A variable set in the environment is kept even when it is empty.
+    A file that cannot be read is logged and skipped.
     """
-    for path in (DOTENV_FILE, KEY_FILE):
-        for name, value in dotenv_values(path).items():
-            if value and name not in os.environ:
-                os.environ[name] = value
+    for path in filter(None, (DOTENV_FILE, KEY_FILE)):  # find_dotenv() returns "" when there is no .env
+        try:
+            data = Path(path).read_bytes()
+            # Windows PowerShell 5 writes UTF-16 with >
+            utf16 = data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
+            text = data.decode("utf-16" if utf16 else "utf-8-sig")
+            for name, value in dotenv_values(stream=StringIO(text)).items():
+                if value and name not in os.environ:
+                    os.environ[name] = value
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as e:  # ValueError: undecodable, or UTF-16 without a byte order mark
+            log.warning(f"[Config] Cannot read the keys in {path}: {e}")
 
 
 class _HideApiKeys(logging.Filter):
@@ -2703,6 +2713,7 @@ class HistoryWindow(QDialog):
 
 def main():
     setup_logging()
+    load_api_keys()  # again: a warning about an unreadable file came before the log file was set up
     if IS_LINUX and not EVDEV_AVAILABLE:
         log.warning("evdev not installed. Hotkeys disabled. Install: pip install evdev")
     if not IS_LINUX and not PYNPUT_AVAILABLE:

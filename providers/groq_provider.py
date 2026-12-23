@@ -2,8 +2,12 @@
 Groq AI Provider — Whisper transcription + answers from open models.
 """
 
+import logging
+
 from groq import APIConnectionError, Groq, InternalServerError, RateLimitError
 from providers.base import AIProvider
+
+log = logging.getLogger("audio_detector")
 
 
 def _reasoning_options(model):
@@ -28,7 +32,7 @@ class GroqProvider(AIProvider):
     def __init__(self, api_key=None, **kwargs):
         super().__init__(api_key=api_key, **kwargs)
         if not api_key:
-            raise ValueError("Groq requires an API key. Set GROQ_API_KEY in .env")
+            raise ValueError("Groq requires an API key. Set GROQ_API_KEY in ~/.audio_detector.env")
         
         # Split comma-separated keys and strip whitespace
         if isinstance(api_key, str):
@@ -60,7 +64,7 @@ class GroqProvider(AIProvider):
             try:
                 result = api_call_func(client)
             except (RateLimitError, APIConnectionError, InternalServerError) as e:
-                print(f"[Groq] Key {index + 1} of {count} failed: {type(e).__name__}")
+                log.warning(f"[Groq] Key {index + 1} of {count} failed: {type(e).__name__}")
                 errors.append(e)
             else:
                 self.current_key_index = index

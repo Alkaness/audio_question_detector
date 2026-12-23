@@ -6,9 +6,10 @@ Multi-window architecture: Config → Test Mode / Overlay Mode
 """
 
 import sys, os, time, queue, threading, subprocess, html, shutil
-import wave, json, platform
+import wave, json, platform, logging, codecs
+from logging.handlers import RotatingFileHandler
 from collections import deque
-from io import BytesIO
+from io import BytesIO, StringIO
 from datetime import datetime
 from pathlib import Path
 import requests  # For auto-update check
@@ -37,7 +38,7 @@ except ImportError:  # no D-Bus, so no screenshot portal (SCR-009)
 
 import sounddevice as sd
 import numpy as np
-from dotenv import load_dotenv
+from dotenv import dotenv_values, find_dotenv
 from providers import get_provider, PROVIDER_NAMES, TRANSCRIPTION_PROVIDERS, ANSWER_PROVIDERS
 from styles import COLORS, get_stylesheet, apply_theme_palette
 from modern_widgets import (ModernButton, ModernInput, ModernToggle, ModernCard,
@@ -63,14 +64,14 @@ if IS_LINUX:
         from evdev import ecodes
         EVDEV_AVAILABLE = True
     except ImportError:
-        print("Warning: evdev not installed. Hotkeys disabled. Install: pip install evdev")
+        pass  # main() warns once the log file is set up
 else:
     # Windows and macOS both use pynput
     try:
         from pynput import keyboard as pynput_keyboard
         PYNPUT_AVAILABLE = True
     except ImportError:
-        print("Warning: pynput not installed. Hotkeys disabled. Install: pip install pynput")
+        pass  # main() warns once the log file is set up
 
 # Windows screen capture exclusion API
 if IS_WINDOWS:
@@ -88,8 +89,7 @@ if IS_MACOS:
         from AppKit import NSApplication
         OBJC_AVAILABLE = True
     except ImportError:
-        print("Warning: pyobjc not installed. Screen capture exclusion disabled.")
-        print("Install: pip install pyobjc-framework-Cocoa")
+        pass  # main() warns once the log file is set up
 
 # WebRTC VAD for better speech detection
 WEBRTC_VAD_AVAILABLE = False
@@ -102,11 +102,74 @@ except ImportError:
 # History and config file paths (JSONL for history: append-only, crash-safe)
 HISTORY_FILE = Path.home() / ".audio_detector_history.json"
 CONFIG_FILE = Path.home() / ".audio_detector_config.json"
+LOG_FILE = Path.home() / ".audio_detector.log"
+KEY_FILE = Path.home() / ".audio_detector.env"
+DOTENV_FILE = find_dotenv()  # from this file's folder, or from the working directory when packaged
 APP_VERSION = "2.0.0"
 GITHUB_REPO = "Alkaness/audio_question_detector"
 
-# Load API keys from .env
-load_dotenv()
+log = logging.getLogger("audio_detector")
+
+
+def load_api_keys():
+    """The environment, then .env, then ~/.audio_detector.env: a later source never replaces a key (PER-008).
+
+    An empty value in a file counts as no key. A variable set in the environment is kept even when it is empty.
+    A file that cannot be read is logged and skipped.
+    """
+    for path in filter(None, (DOTENV_FILE, KEY_FILE)):  # find_dotenv() returns "" when there is no .env
+        try:
+            data = Path(path).read_bytes()
+            # Windows PowerShell 5 writes UTF-16 with >
+            utf16 = data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
+            text = data.decode("utf-16" if utf16 else "utf-8-sig")
+            for name, value in dotenv_values(stream=StringIO(text)).items():
+                if value and name not in os.environ:
+                    os.environ[name] = value
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as e:  # ValueError: undecodable, or UTF-16 without a byte order mark
+            log.warning(f"[Config] Cannot read the keys in {path}: {e}")
+
+
+class _HideApiKeys(logging.Filter):
+    def filter(self, record):
+        message = record.getMessage()
+        for name in ("GROQ_API_KEY", "OPENAI_API_KEY"):
+            for key in os.environ.get(name, "").split(","):  # Groq takes several keys
+                if key.strip():
+                    message = message.replace(key.strip(), "***")
+        record.msg, record.args = message, None
+        return True
+
+
+class _PrivateLogFile(RotatingFileHandler):
+    def _open(self):
+        fd = os.open(self.baseFilename, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        os.chmod(self.baseFilename, 0o600)  # also when an older version created it wider (PER-005)
+        return os.fdopen(fd, self.mode, encoding=self.encoding, errors=self.errors)
+
+
+def setup_logging():
+    """Every message to the console; warnings and errors also to LOG_FILE (PER-007)."""
+    for handler in log.handlers[:]:
+        log.removeHandler(handler)
+        handler.close()
+    log.setLevel(logging.INFO)
+    handlers = [logging.StreamHandler()] if sys.stderr else []  # a windowed build has no console
+    try:
+        file_handler = _PrivateLogFile(LOG_FILE, maxBytes=1_000_000, backupCount=1, encoding="utf-8")
+        file_handler.setLevel(logging.WARNING)
+        file_handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+        handlers.append(file_handler)
+    except OSError as e:
+        print(f"Cannot write the log file {LOG_FILE}: {e}", file=sys.stderr)
+    for handler in handlers:
+        handler.addFilter(_HideApiKeys())
+        log.addHandler(handler)
+
+
+load_api_keys()
 GROQ_API_KEY = os.getenv('GROQ_API_KEY', '')
 OPENAI_API_KEY = os.getenv('OPENAI_API_KEY', '')
 
@@ -149,7 +212,7 @@ def load_config():
                 saved = json.load(f)
             defaults.update(saved)
     except Exception as e:
-        print(f"[Config] Warning loading config: {e}")
+        log.warning(f"[Config] Warning loading config: {e}")
         keep_unreadable(CONFIG_FILE)
     return defaults
 
@@ -159,7 +222,7 @@ def save_config(config):
     try:
         write_json_atomic(CONFIG_FILE, config)
     except Exception as e:
-        print(f"[Config] Warning saving config: {e}")
+        log.warning(f"[Config] Warning saving config: {e}")
 
 
 def _version_tuple(version):
@@ -449,7 +512,7 @@ class AudioDetectorWorker:
                 os.chmod(HISTORY_FILE, 0o600)  # private, also if an older version created it
                 f.write(entry + '\n')
         except Exception as e:
-            print(f"[History] Warning saving to history: {e}")
+            log.warning(f"[History] Warning saving to history: {e}")
 
     def has_speech(self, audio_data):
         """Detect speech using WebRTC VAD (preferred) or RMS fallback."""
@@ -636,7 +699,7 @@ class HotkeyManager:
 
     def _listen_loop_evdev(self, keyboards):
         """Main keyboard listener loop — Linux evdev"""
-        print(f"[HotkeyManager] Found {len(keyboards)} keyboards active.", flush=True)
+        log.info(f"[HotkeyManager] Found {len(keyboards)} keyboards active.")
         import select as sel
         
         # Map evdev codes to key names
@@ -686,7 +749,7 @@ class HotkeyManager:
             self._listener = pynput_keyboard.Listener(on_press=self._on_key_press_pynput)
             self._listener.daemon = True
             self._listener.start()
-            print("[HotkeyManager] pynput listener started.", flush=True)
+            log.info("[HotkeyManager] pynput listener started.")
         else:
             return False
         return True
@@ -713,7 +776,7 @@ def get_audio_sources():
 def _get_audio_sources_linux():
     """Linux: get sources via pactl"""
     if not shutil.which('pactl'):
-        print("[Audio] pactl command not found. Please install pulseaudio-utils or pipewire-pulse.")
+        log.warning("[Audio] pactl command not found. Please install pulseaudio-utils or pipewire-pulse.")
         return []
     monitor_devices = []
     input_devices = []
@@ -758,7 +821,7 @@ def restore_default_source():
         try:
             subprocess.run(['pactl', 'set-default-source', _saved_default_source], check=True)
         except Exception as e:
-            print(f"[Audio] Could not restore the default source: {e}")
+            log.warning(f"[Audio] Could not restore the default source: {e}")
     _saved_default_source = None
 
 
@@ -1387,7 +1450,7 @@ class ConfigWindow(QWidget):
                     if latest and latest > _version_tuple(APP_VERSION):
                         self.update_available.emit(latest_tag)
             except Exception as e:
-                print(f"[UpdateCheck] Error checking updates: {e}")
+                log.warning(f"[UpdateCheck] Error checking updates: {e}")
         
         threading.Thread(target=check, daemon=True).start()
 
@@ -1845,6 +1908,8 @@ class TestModeWindow(QMainWindow):
         layout.addLayout(btn_row)
 
     def log_message(self, message, level="info"):
+        if level in ("warning", "error"):
+            getattr(log, level)(message)  # PER-007
         colors = {"info": "#b0b0b0", "success": "#4CAF50", "warning": "#FF9800", "error": "#f44336"}
         color = colors.get(level, "#b0b0b0")
         self.log_text.append(f'<span style="color: {color};">{esc(message)}</span>')
@@ -2115,7 +2180,7 @@ class OverlayWindow(QWidget):
             if not result:
                 user32.SetWindowDisplayAffinity(hwnd, 0x00000001)
         except Exception as e:
-            print(f"[Stealth] Win32 stealth error: {e}")
+            log.warning(f"[Stealth] Win32 stealth error: {e}")
 
     def _apply_macos_stealth(self):
         if not OBJC_AVAILABLE:
@@ -2129,7 +2194,7 @@ class OverlayWindow(QWidget):
                         ns_window.setSharingType_(0)
                         return
         except Exception as e:
-            print(f"[Stealth] macOS stealth error: {e}")
+            log.warning(f"[Stealth] macOS stealth error: {e}")
 
     def setup_hotkeys(self):
         """Start the global hotkey listener. Returns False when hotkeys are unavailable."""
@@ -2263,6 +2328,7 @@ class OverlayWindow(QWidget):
 
         provider = self.answer_provider
         if not provider or not provider.supports_vision():
+            log.error("Vision provider not available")  # PER-007
             self.text_display.append(
                 '<div style="color: #FF453A; font-size: 12px; text-align: center;">'
                 'Vision provider not available</div>'
@@ -2286,6 +2352,7 @@ class OverlayWindow(QWidget):
                 return
 
             if is_image_black(img):
+                log.error("The screenshot is black, so it was not analyzed.")  # PER-007
                 self.text_display.append(
                     '<div style="color: #FF9500; font-size: 13px; text-align: center; font-weight: bold; margin: 10px 0;">'
                     '⚠️ The screenshot is black, so it was not analyzed.<br>'
@@ -2317,6 +2384,8 @@ class OverlayWindow(QWidget):
 
     def log_message(self, message, level="info"):
         """Display error logs directly in overlay for feedback."""
+        if level in ("warning", "error"):
+            getattr(log, level)(message)  # PER-007
         if level == "error":
             self.text_display.append(
                 f'<div style="color: #FF453A; font-size: 12px; margin: 4px 0;">⚠ {esc(message)}</div>'
@@ -2484,7 +2553,7 @@ class HistoryWindow(QDialog):
                 # The legacy format is one JSON array: read it as one line
                 lines = [content] if content.startswith('[') else content.splitlines()
         except Exception as e:
-            print(f"[History] Warning loading history: {e}")
+            log.warning(f"[History] Warning loading history: {e}")
         items = []
         for line in lines:
             if line.strip():
@@ -2572,7 +2641,7 @@ class HistoryWindow(QDialog):
                 with open(HISTORY_FILE, 'w', encoding='utf-8') as f:
                     f.write('')
             except Exception as e:
-                print(f"[History] Error clearing history: {e}")
+                log.error(f"[History] Error clearing history: {e}")
             self.load_history()
 
     def export_to_markdown(self):
@@ -2643,16 +2712,25 @@ class HistoryWindow(QDialog):
 # ═══════════════════════════════════════════════════════════════
 
 def main():
+    setup_logging()
+    load_api_keys()  # again: a warning about an unreadable file came before the log file was set up
+    if IS_LINUX and not EVDEV_AVAILABLE:
+        log.warning("evdev not installed. Hotkeys disabled. Install: pip install evdev")
+    if not IS_LINUX and not PYNPUT_AVAILABLE:
+        log.warning("pynput not installed. Hotkeys disabled. Install: pip install pynput")
+    if IS_MACOS and not OBJC_AVAILABLE:
+        log.warning("pyobjc not installed. Screen capture exclusion disabled. Install: pip install pyobjc-framework-Cocoa")
+
     app = QApplication(sys.argv)
     
     if IS_LINUX and os.environ.get('XDG_SESSION_TYPE') == 'wayland' and not portal_available():
-        print("[System Warning] Wayland session detected. If screen capture returns black images, switch session to Xorg (X11) at login.")
+        log.warning("[System Warning] Wayland session detected. If screen capture returns black images, switch session to Xorg (X11) at login.")
 
     config = load_config()
     theme = config.get("theme", "dark")
     
     if not GROQ_API_KEY and not OPENAI_API_KEY:
-        print("WARNING: No API keys set. Create .env file with GROQ_API_KEY or OPENAI_API_KEY")
+        log.warning("No API keys set. Put GROQ_API_KEY or OPENAI_API_KEY in ~/.audio_detector.env or .env")
     
     app.setStyle('Fusion')
     apply_theme_palette(app, theme)

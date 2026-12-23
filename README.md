@@ -110,7 +110,7 @@ Each platform-specific concern is handled by a dedicated abstraction:
 | `launch.sh` | Linux / macOS launcher (creates `.venv`, installs new requirements at every start) |
 | `launch.bat` | Windows launcher (the same) |
 | `requirements.txt` | Python dependencies with platform-conditional entries |
-| `.env` | API keys (not committed to git) |
+| `.env` | API keys (not committed to git); `~/.audio_detector.env` works too |
 | `specs/` | Requirements, change proposals and the spec-driven workflow |
 | `tests/` | pytest suite; runs offscreen with fake providers |
 
@@ -286,7 +286,18 @@ Output:
 - **Windows**: `dist/AudioQuestionDetector.exe`
 - **macOS**: `dist/AudioQuestionDetector.app`
 
-The packaged app looks for `.env` in the folder it is started from and the folders above it. Start it from the folder that holds `.env`, or set `GROQ_API_KEY` or `OPENAI_API_KEY` in its environment. A macOS app started from Finder or the Dock gets neither, so start the binary in `AudioQuestionDetector.app/Contents/MacOS/` from Terminal.
+The packaged app looks for `.env` in the folder it is started from and the folders above it, so an app started from Finder, the Dock or a file manager usually finds none. Put your keys in `~/.audio_detector.env` instead; it has the same format as `.env`:
+
+```bash
+echo "GROQ_API_KEY=your_key_here" > ~/.audio_detector.env
+chmod 600 ~/.audio_detector.env   # Linux / macOS: only you can read it
+```
+
+The app takes each key from the first place that has it: the environment, then `.env`, then `~/.audio_detector.env`.
+
+## Log File
+
+Warnings and errors go to `~/.audio_detector.log`, also in the packaged app, which has no console. Attach it to a bug report. It holds at most 2 MB in two files, only your user can read it on Linux and macOS, and it contains no transcripts, answers or resume text. API keys are written as `***`.
 
 ## Answer History
 

@@ -4,11 +4,13 @@ Parses PDF, DOCX, and TXT files. Stores context for prompt injection.
 """
 
 import json
+import logging
 import os
 import tempfile
 from pathlib import Path
 
 CONTEXT_FILE = Path.home() / ".audio_detector_context.json"
+log = logging.getLogger("audio_detector")
 
 # Lazy imports for optional dependencies
 PYPDF_AVAILABLE = False
@@ -44,7 +46,7 @@ def load_context():
                 saved = json.load(f)
             defaults.update(saved)
     except Exception as e:
-        print(f"[ContextManager] Error loading context: {e}")
+        log.error(f"[ContextManager] Error loading context: {e}")
         keep_unreadable(CONTEXT_FILE)
     return defaults
 
@@ -54,7 +56,7 @@ def save_context(context):
     try:
         write_json_atomic(CONTEXT_FILE, context)
     except Exception as e:
-        print(f"[ContextManager] Error saving context: {e}")
+        log.error(f"[ContextManager] Error saving context: {e}")
 
 
 def write_json_atomic(path, data):
@@ -81,10 +83,10 @@ def keep_unreadable(path):
     copy = path.with_name(path.name + ".bak")
     try:
         os.replace(path, copy)
-        print(f"The unreadable file is kept as {copy}")
+        log.warning(f"The unreadable file is kept as {copy}")
         os.chmod(copy, 0o600)
     except OSError as e:
-        print(f"Problem while keeping {path}: {e}")
+        log.error(f"Problem while keeping {path}: {e}")
 
 
 def parse_resume(file_path):

@@ -27,6 +27,8 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/ruff check --select E9,F .                          # the lint CI runs
 ```
 
+Run these and the git commands `.claude/settings.json` allows (`status`, `diff`, `log`, `show`, `add`, `commit`, `mv`, `merge`, `rebase`) as written, with nothing appended (no `; echo`, no `|| true`). The allow rules match the command text. Any other command can wait for a person, and a background session stalls: search with the Grep and Glob tools, or where you lack them with plain `grep -rn` and `ls` inside the checkout, not with `git grep` or `find`, and change files with Edit and Write, not with scripts. Reading outside the checkout waits too. In a worktree, `.venv` links to the main checkout's environment: use it only through these commands. Do not query this machine's audio devices: checks on real hardware go into a proposal's manual steps.
+
 ## Spec-driven workflow
 
 Behavior changes follow `specs/README.md`:
@@ -39,14 +41,24 @@ Behavior changes follow `specs/README.md`:
 
 ## Agents
 
-`/spec-implement` uses two project subagents from `.claude/agents/`:
+Project subagents in `.claude/agents/`:
 
 - `spec-test-writer` writes the failing tests from the proposal. `.claude/hooks/test_writer_paths.py` refuses its edits outside `tests/`.
 - `spec-verifier` checks the finished branch against the proposal and the definition of done. It only reads and reports.
+- `lookup` (Haiku) returns exact text with `path:line`: where code is, a function, a proposal section, the failing lines of a saved log. Use it for lookups only, never for reviews, designs or verdicts. Read a file yourself before you edit it.
 
-The main session writes the app code. Never let two agents edit `audio_detector_gui.py` at the same time: almost every change touches it. Read-only work can run in parallel: locating code, drafting two proposals, reviews.
+`/spec-implement` uses all three, and runs the `code-review` skill while the verifier runs. `/spec-batch` runs several changes at once. Each change gets its own branch, a worktree under `.claude/worktrees/` and a background session (`claude --bg`). The main session coordinates them and never edits files inside a worktree.
+
+One checkout has one writer: the session that works in it writes the app code there. Never let two agents edit the same checkout, because almost every change touches `audio_detector_gui.py`. Read-only work can run in parallel: locating code, drafting proposals, reviews.
 
 Do not use `isolation: worktree` for stacked branches. Such a worktree starts from `main`, not from the branch you are on.
+
+## Branches and pull requests
+
+- Branches are stacked: each change starts from the branch before it, and its pull request targets that branch. The user merges them in stack order with "Create a merge commit". A squash merge makes the branches above it conflict.
+- Rebase only a branch that was never pushed. A fix to a pushed branch reaches the branches above it through `git merge`, never through a rebase or a force-push.
+- Commit or push only when the user or the running command asks for it. Never merge a pull request: the user merges.
+- `gh pr edit` fails, because it calls GitHub's retired classic Projects API. Change a pull request's text with `gh api -X PATCH repos/Alkaness/audio_question_detector/pulls/N -F body=@file`.
 
 ## Testing rules
 
@@ -55,6 +67,7 @@ Do not use `isolation: worktree` for stacked branches. Such a worktree starts fr
 - A bug that aborts the process (a Python exception inside a Qt virtual method such as `paintEvent`, or a running `QThread` being destroyed) must be tested with `run_isolated()` so the abort does not kill the test run.
 - Patch a method that the app passes to `QTimer.singleShot` or `connect` with a module-level function such as `do_nothing` in `tests/conftest.py`, never a lambda. PyQt keeps no reference to that function, so a timer that fires after monkeypatch restores the method calls freed memory and crashes a later test.
 - Refer to the Test Mode window as `app.TestModeWindow`. Importing the bare name into a test module makes pytest try to collect it as a test class.
+- On the Windows CI runner, offscreen Qt has no fonts and draws each character as a box: `QRawFont.pixelSize()` returns -1 and text is wider than on Linux. A test that measures text must pass there too. To see the same here, point `FONTCONFIG_FILE` at a file that holds only `<fontconfig></fontconfig>`.
 
 ## Gotchas
 

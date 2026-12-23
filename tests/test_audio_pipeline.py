@@ -1,5 +1,4 @@
 import contextlib
-import subprocess
 import threading
 import time
 
@@ -7,7 +6,7 @@ import numpy as np
 import pytest
 
 import audio_detector_gui as app
-from fakes import FakeProvider, make_worker, run_isolated
+from fakes import FakeProvider, Pactl, make_worker, run_isolated
 
 RATE = 16000
 
@@ -149,21 +148,6 @@ def test_cap_006_whisper_language_follows_speech_language(speech_language, code)
     assert provider.transcribe_calls[0][0] == code
 
 
-class Pactl:
-    """Stands in for subprocess.run: records pactl commands and tracks the default source."""
-
-    def __init__(self, default):
-        self.default = default
-        self.calls = []
-
-    def __call__(self, args, **kwargs):
-        self.calls.append(args)
-        if args[1] == "set-default-source":
-            self.default = args[2]
-        stdout = f"Server Version: 15.0.0\nDefault Source: {self.default}\n" if args[1] == "info" else ""
-        return subprocess.CompletedProcess(args, 0, stdout=stdout, stderr="")
-
-
 @pytest.fixture
 def pactl(monkeypatch):
     fake = Pactl("alsa_input.headset")
@@ -197,6 +181,125 @@ def test_cap_007_default_source_restored_on_quit():
     """)
     assert result.returncode == 0, result.stderr[-2000:]
     assert "RESTORED" in result.stdout
+
+
+def listed():
+    """The source list as (display name, device) pairs."""
+    return [(source[0], source[-1]) for source in app.get_audio_sources()]
+
+
+MME, DIRECTSOUND, WASAPI, WDM_KS = "MME", "Windows DirectSound", "Windows WASAPI", "Windows WDM-KS"
+MME_NAME_LENGTH = 31
+
+
+def test_cap_008_device_under_four_host_apis_is_listed_once(connect_sources):
+    mic, mix = "Microphone (USB Audio)", "Stereo Mix (Realtek Audio)"
+    connect_sources("WINDOWS", *[
+        device for api in (MME, DIRECTSOUND, WASAPI, WDM_KS)
+        for device in ((mic, api, 1), ("Speakers (USB Audio)", api, 0), (mix, api, 2))])
+    assert listed() == [(f"System Audio ({mix})", 8), (mic, 6)]  # the WASAPI entries
+
+
+def test_cap_008_first_entry_without_wasapi(connect_sources):
+    connect_sources("WINDOWS", ("Line In (Realtek Audio)", WASAPI, 2),
+                    ("Webcam", MME, 1), ("Webcam", DIRECTSOUND, 1), ("Webcam", WDM_KS, 1))
+    assert listed() == [("Line In (Realtek Audio)", 0), ("Webcam", 1)]
+
+
+def test_cap_008_name_cut_by_mme_is_the_same_device(connect_sources):
+    name = "Microphone (Yeti Stereo Microphone)"
+    connect_sources("WINDOWS", (name[:MME_NAME_LENGTH], MME, 2), (name, DIRECTSOUND, 2), (name, WASAPI, 2))
+    assert listed() == [(name, 2)]
+
+
+def test_cap_008_shorter_mme_name_is_a_separate_device(connect_sources):
+    short = "Headset Microphone (USB Audio)"
+    assert len(short) == MME_NAME_LENGTH - 1
+    longer = short + " Pro"
+    connect_sources("WINDOWS", (short, MME, 1), (longer, DIRECTSOUND, 1), (longer, WASAPI, 1))
+    assert sorted(listed()) == [(short, 0), (longer, 2)]
+
+
+def test_cap_008_only_mme_names_count_as_cut(connect_sources):
+    short = "Headset Microphone (USB Audio4)"
+    assert len(short) == MME_NAME_LENGTH
+    longer = short + " Pro"
+    connect_sources("WINDOWS", (short, DIRECTSOUND, 1), (longer, WASAPI, 1))
+    assert listed() == [(short, 0), (longer, 1)]
+
+
+def test_cap_008_devices_with_the_same_first_31_characters_both_stay(connect_sources):
+    first, second = "Microphone (Logitech BRIO Ultra HD)", "Microphone (Logitech BRIO Ultra 4K)"
+    cut = first[:MME_NAME_LENGTH]
+    assert second.startswith(cut)
+    connect_sources("WINDOWS", (cut, MME, 1), (cut, MME, 1), (first, WASAPI, 1), (second, WASAPI, 1))
+    assert sorted(listed(), key=lambda source: source[1]) == [(first, 2), (second, 3)]
+
+
+def test_cap_008_macos_list_keeps_every_input(connect_sources):
+    connect_sources("MACOS", ("USB Microphone", "Core Audio", 1), ("Speakers", "Core Audio", 0),
+                    ("USB Microphone", "Core Audio", 1), ("Loopback Audio", "Core Audio", 2))
+    assert listed() == [("System Audio (Loopback Audio)", 3), ("USB Microphone", 0), ("USB Microphone", 2)]
+
+
+def test_cap_009_sources_are_named_by_description_with_monitors_first(connect_sources):
+    connect_sources("LINUX",
+                    ("alsa_input.pci-0000_00_1f.3.analog-stereo", "Built-in Audio Analog Stereo"),
+                    ("alsa_output.pci-0000_00_1f.3.analog-stereo.monitor", "Monitor of Built-in Audio Analog Stereo"),
+                    ("alsa_input.usb-Blue_Yeti-00.analog-stereo", "Yeti: Stereo Microphone"),
+                    ("effect_output.rnnoise", "Noise Canceling Source"),  # neither monitor nor input: not listed
+                    ("bluez_output.AA_BB.1.monitor", "Monitor of WH-1000XM4"))
+    assert listed() == [
+        ("Monitor of Built-in Audio Analog Stereo", "alsa_output.pci-0000_00_1f.3.analog-stereo.monitor"),
+        ("Monitor of WH-1000XM4", "bluez_output.AA_BB.1.monitor"),
+        ("Built-in Audio Analog Stereo", "alsa_input.pci-0000_00_1f.3.analog-stereo"),
+        ("Yeti: Stereo Microphone", "alsa_input.usb-Blue_Yeti-00.analog-stereo"),
+    ]
+
+
+@pytest.mark.parametrize("other", ["alsa_input.usb-2.mono", "alsa_output.usb-2.monitor"], ids=["input", "monitor"])
+def test_cap_009_same_description_gets_a_number(connect_sources, other):
+    connect_sources("LINUX", ("alsa_input.usb-1.mono", "USB Audio Device"), (other, "USB Audio Device"))
+    sources = listed()
+    assert {device for _, device in sources} == {"alsa_input.usb-1.mono", other}
+    names = [name for name, _ in sources]
+    assert [name[:len("USB Audio Device")] for name in names] == ["USB Audio Device"] * 2
+    assert len(set(names)) == 2
+    assert any(character.isdigit() for name in names for character in name)
+
+
+@pytest.fixture
+def warnings(monkeypatch):
+    """Texts of the warning boxes the app shows."""
+    shown = []
+    monkeypatch.setattr(app.QMessageBox, "warning", lambda parent, title, text: shown.append(text))
+    return shown
+
+
+@pytest.mark.parametrize("platform, api", [("WINDOWS", WASAPI), ("MACOS", "Core Audio")])
+@pytest.mark.parametrize("index", [0, 1])
+def test_cap_014_session_starts_with_any_listed_device(make_config_window, make_test_window, connect_sources,
+                                                       warnings, monkeypatch, platform, api, index):
+    monkeypatch.setattr(app, "get_provider", lambda key, **kwargs: FakeProvider())
+    connect_sources(platform, ("Microphone", api, 1), ("Line In", api, 2))
+    settings = make_config_window()
+    settings.mode_combo.setCurrentIndex(0)
+    settings.source_combo.setCurrentIndex(index)
+    settings.launch_mode()
+    assert warnings == []
+    assert settings.session.device_index == index
+
+
+@pytest.mark.parametrize("platform", ["LINUX", "WINDOWS", "MACOS"])
+def test_cap_014_no_session_without_a_source(make_config_window, make_test_window, connect_sources,
+                                             warnings, monkeypatch, platform):
+    monkeypatch.setattr(app, "get_provider", lambda key, **kwargs: FakeProvider())
+    connect_sources(platform)
+    settings = make_config_window()
+    settings.mode_combo.setCurrentIndex(0)
+    settings.launch_mode()
+    assert len(warnings) == 1 and "select an audio source" in warnings[0]
+    assert settings.session is None
 
 
 def utterances(count):
@@ -282,9 +385,42 @@ class Device:
 def test_cap_011_records_at_16_khz_when_the_device_accepts_it(make_config_window, monkeypatch, rates, expected):
     device = Device("mic", default=44100, rates=rates)
     monkeypatch.setattr(app, "IS_LINUX", False)  # the selected source is the device itself, no pactl
+    monkeypatch.setattr(app, "IS_WINDOWS", False)  # the fake device has no host API
     monkeypatch.setattr(app.sd, "check_input_settings", device.check_input_settings)
     monkeypatch.setattr(app.sd, "query_devices", device.query_devices)
     assert make_config_window().get_device_config() == ("mic", "mic", expected)
+
+
+@pytest.mark.parametrize("platform, api, converts", [
+    ("WINDOWS", WASAPI, True), ("WINDOWS", MME, False), ("MACOS", "Core Audio", False)])
+def test_cap_011_wasapi_converts_to_16_khz(make_config_window, connect_sources, monkeypatch, platform, api, converts):
+    # Without conversion, shared-mode WASAPI refuses any rate but the device's own (48 kHz here).
+    opened = []
+
+    def open_input(extra_settings=None, samplerate=None, **kwargs):
+        opened.append((samplerate, extra_settings))
+        if api == WASAPI and samplerate != 48000 and not (extra_settings and extra_settings.auto_convert):
+            raise app.sd.PortAudioError("Invalid sample rate")
+        return contextlib.nullcontext()
+
+    settings = make_config_window()
+    connect_sources(platform, ("Microphone", api, 1))
+    settings.refresh_sources()
+    monkeypatch.setattr(app.sd, "check_input_settings", open_input)
+    monkeypatch.setattr(app.sd, "InputStream", open_input)
+    _, device_index, sample_rate = settings.get_device_config()
+    assert sample_rate == 16000
+
+    worker = make_worker(sample_rate=sample_rate)
+    worker.device_index = device_index
+    thread = threading.Thread(target=worker.run, daemon=True)
+    thread.start()
+    wait_for(lambda: len(opened) == 2)
+    worker.stop()
+    thread.join(5)
+    assert worker.signals.of("stopped") == [("stopped",)]
+    assert [rate for rate, _ in opened] == [16000, 16000]
+    assert [bool(extra and extra.auto_convert) for _, extra in opened] == [converts, converts]
 
 
 class Corrector(FakeProvider):

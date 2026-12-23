@@ -42,8 +42,8 @@ WHEN capture starts, THE app SHALL record at 16 kHz if the device accepts that r
 Verify: test
 
 #### CAP-012 Corrections keep the word count
-IF the corrected text has a different number of words than the transcript, THEN THE worker SHALL keep the transcript and log at warning level that it rejected the correction.
-Known gap: a translation with the same number of words passes.
+IF the corrected text has a different number of words than the transcript, THEN THE worker SHALL keep the transcript and log at warning level that it rejected the correction. THE worker SHALL count each text on its own: in a text that contains Chinese, Japanese (kanji or kana) or Thai letters, each of those letters counts as one word and nothing else counts, neither punctuation, Thai combining vowel and tone marks, nor words in other scripts; any other text is counted by its space-separated words.
+Known gap: a translation with the same number of words passes. In Chinese, Japanese and Thai, a rewrite with the same number of letters passes, and in text that mixes them with other scripts, a change to the other words passes, because only the Chinese, Japanese or Thai letters count.
 Verify: test
 
 #### CAP-013 Whisper hallucinations are dropped
@@ -70,6 +70,15 @@ Verify: test
 Decided on 2026-12-21:
 
 1. When several questions wait during a long answer, the worker answers all of them, in the order it detected them.
+
+## Changed in the code review, before the merge
+
+- CAP-012 counts Chinese, Japanese and Thai text by its letters. These languages are written without spaces, so a whole sentence counted as one word, and a full rewrite of the transcript, or an answer to the question, passed the check and replaced the transcript. The earlier length check would have rejected many of these. The rule works from the text alone, because the speech language can be Auto.
+
+Two effects of CAP-010 that the proposal did not describe:
+
+- In Test Mode, an answer that starts or finishes after the audio stream failed leaves the status at `Error / Stopped`. Answers now run beside the capture loop, so a late one would otherwise set it back to `Processing...` or `Listening...`.
+- The worker remembers every error logged since the last success, not only the latest one. The capture and answer threads can fail in turns, and an error would otherwise be logged again each time the other one came between (CAP-004).
 
 ## Verification
 

@@ -6,10 +6,10 @@ Multi-window architecture: Config → Test Mode / Overlay Mode
 """
 
 import sys, os, time, queue, threading, subprocess, html, shutil
-import wave, json, platform, logging
+import wave, json, platform, logging, codecs
 from logging.handlers import RotatingFileHandler
 from collections import deque
-from io import BytesIO
+from io import BytesIO, StringIO
 from datetime import datetime
 from pathlib import Path
 import requests  # For auto-update check
@@ -38,12 +38,13 @@ except ImportError:  # no D-Bus, so no screenshot portal (SCR-009)
 
 import sounddevice as sd
 import numpy as np
-from dotenv import find_dotenv, load_dotenv
+from dotenv import dotenv_values, find_dotenv
 from providers import get_provider, PROVIDER_NAMES, TRANSCRIPTION_PROVIDERS, ANSWER_PROVIDERS
 from styles import COLORS, get_stylesheet, apply_theme_palette
 from modern_widgets import (ModernButton, ModernInput, ModernToggle, ModernCard,
                             ModernComboBox, ModernDialog, ModernConfirmDialog, AnswerView)
-from languages import get_language_names, get_whisper_code, looks_like_question, question_cues, SENTENCE_END
+from languages import (count_words, get_language_names, get_whisper_code, looks_like_question, question_cues,
+                       SENTENCE_END)
 from context_manager import (load_context, save_context, parse_resume, write_json_atomic, keep_unreadable,
                              build_context_prompt, get_resume_summary)
 import screen_capture
@@ -112,9 +113,24 @@ log = logging.getLogger("audio_detector")
 
 
 def load_api_keys():
-    """The environment, then .env, then ~/.audio_detector.env: a later source never replaces a key (PER-008)."""
-    load_dotenv(DOTENV_FILE)
-    load_dotenv(KEY_FILE)
+    """The environment, then .env, then ~/.audio_detector.env: a later source never replaces a key (PER-008).
+
+    An empty value in a file counts as no key. A variable set in the environment is kept even when it is empty.
+    A file that cannot be read is logged and skipped.
+    """
+    for path in filter(None, (DOTENV_FILE, KEY_FILE)):  # find_dotenv() returns "" when there is no .env
+        try:
+            data = Path(path).read_bytes()
+            # Windows PowerShell 5 writes UTF-16 with >
+            utf16 = data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
+            text = data.decode("utf-16" if utf16 else "utf-8-sig")
+            for name, value in dotenv_values(stream=StringIO(text)).items():
+                if value and name not in os.environ:
+                    os.environ[name] = value
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as e:  # ValueError: undecodable, or UTF-16 without a byte order mark
+            log.warning(f"[Config] Cannot read the keys in {path}: {e}")
 
 
 class _HideApiKeys(logging.Filter):
@@ -487,7 +503,7 @@ class AudioDetectorWorker:
     def correct_transcription(self, raw_text):
         try:
             corrected = self.transcription_provider.correct_text(raw_text)
-            if len(corrected.split()) != len(raw_text.split()):
+            if count_words(corrected) != count_words(raw_text):
                 self.signals.log.emit("Correction rejected (word count changed)", "warning")
                 return raw_text
             return corrected
@@ -2441,6 +2457,7 @@ class OverlayWindow(AnalysisSlots, QWidget):
 
         provider = self.answer_provider
         if not provider or not provider.supports_vision():
+            log.error("Vision provider not available")  # PER-007
             self.text_display.add_html(
                 '<div style="color: #FF453A; font-size: 12px; text-align: center;">'
                 'Vision provider not available</div>'
@@ -2464,6 +2481,7 @@ class OverlayWindow(AnalysisSlots, QWidget):
                 return
 
             if is_image_black(img):
+                log.error("The screenshot is black, so it was not analyzed.")  # PER-007
                 self.text_display.add_html(
                     '<div style="color: #FF9500; font-size: 13px; text-align: center; font-weight: bold; margin: 10px 0;">'
                     '⚠️ The screenshot is black, so it was not analyzed.<br>'
@@ -2881,6 +2899,7 @@ class HistoryWindow(QDialog):
 
 def main():
     setup_logging()
+    load_api_keys()  # again: a warning about an unreadable file came before the log file was set up
     if IS_LINUX and not EVDEV_AVAILABLE:
         log.warning("evdev not installed. Hotkeys disabled. Install: pip install evdev")
     if not IS_LINUX and not PYNPUT_AVAILABLE:

@@ -1,12 +1,204 @@
+import re
+
 from PyQt5.QtWidgets import (
     QPushButton, QLineEdit, QCheckBox, QFrame, QGraphicsDropShadowEffect,
     QHBoxLayout, QLabel, QComboBox, QStyledItemDelegate,
-    QDialog, QVBoxLayout
+    QDialog, QVBoxLayout, QTextEdit
 )
 from PyQt5.QtCore import Qt, QPropertyAnimation, QEasingCurve, pyqtProperty, QPoint
-from PyQt5.QtGui import QColor, QPainter
+from PyQt5.QtGui import (
+    QColor, QFont, QPainter, QTextBlockFormat, QTextCharFormat, QTextCursor,
+    QTextDocument, QTextDocumentFragment, QTextFormat
+)
 
 from styles import COLORS, FONTS
+
+
+_LINE_END = "\ue000"  # a private character that no answer contains
+_FENCE = re.compile(r" *(`{3,}(?=[^`]*$)|~{3,})(.*)")
+_NUMBERED = re.compile(r"(\d+)([.)] +)")
+# shortcut: any line with a | counts as a table row, so prose with a | joins the next line; parse tables if that matters
+_NO_LINE_END = re.compile(r"[\s*_=:-]*$|.*\|| *#| *\[[^\]]+\]:|.*\\$")  # rules, tables, headings, link targets, hard breaks
+
+
+def _prepare_markdown(text):
+    """Work around two limits of Qt's importer: it joins lines, and it restarts every numbered list at 1.
+
+    Mark the line ends outside code, and turn an item of a list that does not start at 1 into a plain paragraph.
+    """
+    lines = []
+    fence = ""         # the marker that opened the current code block
+    in_list = False    # inside a numbered list that Qt numbers correctly
+    dedent = 0         # the indentation to remove below an item turned into a paragraph
+    after_blank = True
+    for line in text.split("\n"):
+        indent = len(line) - len(line.lstrip(" "))
+        line = line[min(indent, dedent):]
+        mark = _FENCE.match(line)
+        if fence:
+            if mark and mark[1].startswith(fence) and not mark[2].strip():
+                fence = ""
+        elif mark:
+            fence = mark[1]
+            if not indent:
+                in_list, dedent = False, 0
+        elif line.strip():
+            item = _NUMBERED.match(line) if not indent else None
+            if item and not in_list:
+                in_list = int(item[1]) == 1
+                dedent = 0 if in_list else item.end()
+                if not in_list:
+                    line = f"{item[1]}\\{line[item.end(1):]}"
+            elif not item and not indent and (after_blank or line.startswith(("#", "- ", "* ", "+ "))):
+                in_list, dedent = False, 0
+            if not _NO_LINE_END.match(line):
+                line = f"{line.rstrip()} {_LINE_END}"
+        after_blank = not line.strip()
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _markdown_document(text, color):
+    """`text` as a formatted document in `color`, with HTML shown as text (UI-014)."""
+    doc = QTextDocument()
+    doc.setMarkdown(_prepare_markdown(text), QTextDocument.MarkdownFeatures(
+        QTextDocument.MarkdownDialectGitHub | QTextDocument.MarkdownNoHTML))
+    line_end = doc.find(_LINE_END)
+    while not line_end.isNull():
+        start, end = line_end.selectionStart(), line_end.selectionEnd()
+        last = line_end.atBlockEnd()
+        line_end.setPosition(start - 1)  # the space before the mark
+        line_end.setPosition(end if last else end + 1, QTextCursor.KeepAnchor)  # and the space Qt made of the newline
+        line_end.insertText("" if last else "\u2028")
+        line_end = doc.find(_LINE_END, line_end)
+    code = []
+    block = doc.begin()
+    while block.isValid():
+        level = block.blockFormat().headingLevel()
+        if level:  # Qt drops the heading's size and weight from its first inline code on
+            heading = QTextCharFormat()
+            heading.setFontWeight(QFont.Bold)
+            heading.setProperty(QTextFormat.FontSizeAdjustment, 4 - level)
+            cursor = QTextCursor(block)
+            cursor.movePosition(QTextCursor.EndOfBlock, QTextCursor.KeepAnchor)
+            cursor.mergeCharFormat(heading)
+        fragments = block.begin()
+        while not fragments.atEnd():
+            fragment = fragments.fragment()
+            if fragment.charFormat().hasProperty(QTextFormat.FontFamily):  # the importer sets it only for code
+                code.append((fragment.position(), fragment.length(), level))
+            fragments += 1
+        block = block.next()
+    # Qt's own code format has a fixed point size, which would ignore the window's font size (UI-015)
+    mono = QTextCharFormat()
+    mono.setFontFamily("monospace")
+    mono.setFontFamilies(["Consolas", "Courier New", "monospace"])
+    mono.setFontStyleHint(QFont.Monospace)
+    mono.setFontFixedPitch(True)
+    cursor = QTextCursor(doc)
+    for position, length, level in code:
+        cursor.setPosition(position)
+        cursor.setPosition(position + length, QTextCursor.KeepAnchor)
+        code_format = QTextCharFormat(mono)
+        if level:
+            code_format.setFontWeight(QFont.Bold)
+            code_format.setProperty(QTextFormat.FontSizeAdjustment, 4 - level)
+        cursor.setCharFormat(code_format)
+    cursor.movePosition(QTextCursor.End)
+    if cursor.block().text() == "" and cursor.blockFormat().hasProperty(QTextFormat.BlockCodeLanguage):
+        cursor.deletePreviousChar()  # the importer ends a code block with an empty line
+    cursor.select(QTextCursor.Document)
+    colored = QTextCharFormat()
+    colored.setForeground(QColor(color))
+    cursor.mergeCharFormat(colored)
+    return doc
+
+
+class AnswerView(QTextEdit):
+    """Read-only list of answers. Each stream writes under its own heading (SCR-006), messages go below (UI-022)."""
+
+    def __init__(self, color, max_answers=None):
+        super().__init__()
+        self.setReadOnly(True)
+        self.setUndoRedoEnabled(False)  # the undo history would keep the removed answers (UI-016)
+        self._color = color
+        self._max_answers = max_answers
+        self._headings = []  # a cursor at the start of each answer's heading, oldest first
+        self._streams = {}   # source: (cursor at the answer's start, cursor at its end, tokens)
+
+    def _fixed_cursor(self, position):
+        """A cursor that stays in place when text is inserted right at it."""
+        cursor = QTextCursor(self.document())
+        cursor.setPosition(position)
+        cursor.setKeepPositionOnInsert(True)
+        return cursor
+
+    def add_html(self, html, top_margin=0):
+        """Add a paragraph at the end and return its position."""
+        cursor = QTextCursor(self.document())
+        cursor.movePosition(QTextCursor.End)
+        if not self.document().isEmpty():
+            block_format = QTextBlockFormat()
+            block_format.setTopMargin(top_margin)  # insertHtml drops the margins of a <div>
+            cursor.insertBlock(block_format, QTextCharFormat())  # not append(): it would continue a list
+        position = cursor.position()
+        cursor.insertHtml(html)
+        self.moveCursor(QTextCursor.End)
+        return position
+
+    def start_answer(self, source, heading_html, label_html):
+        self._headings.append(self._fixed_cursor(self.add_html(heading_html, top_margin=15)))
+        self.add_html(label_html)
+        end = self.textCursor().position()
+        self._streams[source] = (self._fixed_cursor(end), self._fixed_cursor(end), [])
+        if self._max_answers and len(self._headings) > self._max_answers:
+            self._remove_oldest()
+
+    def _remove_oldest(self):
+        """Remove everything above the second answer's heading (UI-016)."""
+        del self._headings[0]
+        cursor = self._headings[0]
+        position, block_format = cursor.position(), cursor.blockFormat()
+        self._streams = {source: stream for source, stream in self._streams.items() if stream[0].position() > position}
+        oldest = QTextCursor(self.document())
+        oldest.setPosition(position, QTextCursor.KeepAnchor)
+        oldest.removeSelectedText()
+        oldest.setBlockFormat(block_format)
+        self.moveCursor(QTextCursor.End)
+
+    def add_token(self, source, token):
+        if source not in self._streams:  # its answer was removed (UI-016)
+            return
+        _, end, tokens = self._streams[source]
+        tokens.append(token)
+        plain = QTextCharFormat()
+        plain.setForeground(QColor(self._color))
+        end.setPosition(end.position())  # text added below moved the anchor: a selection that insertText would replace
+        end.setKeepPositionOnInsert(False)
+        end.insertText(token, plain)
+        end.setKeepPositionOnInsert(True)
+        self.moveCursor(QTextCursor.End)
+
+    def finish_answer(self, source):
+        """Replace the streamed text with the same text rendered from Markdown (UI-014)."""
+        start, end, tokens = self._streams.pop(source, (None, None, []))
+        text = "".join(tokens)
+        if not text.strip():
+            return
+        doc = _markdown_document(text, self._color)
+        first = doc.begin()
+        cursor = QTextCursor(self.document())
+        cursor.setPosition(start.position())
+        cursor.setPosition(end.position(), QTextCursor.KeepAnchor)
+        cursor.beginEditBlock()
+        cursor.removeSelectedText()
+        # A paragraph continues the label's line. Lists and tables start their own line; headings, code and quotes need one.
+        extra = set(first.blockFormat().properties()) - {QTextFormat.BlockTopMargin, QTextFormat.BlockBottomMargin}
+        if extra and not first.textList():
+            cursor.insertBlock(first.blockFormat(), QTextCharFormat())
+        cursor.insertFragment(QTextDocumentFragment(doc))
+        cursor.endEditBlock()
+        self.moveCursor(QTextCursor.End)
 
 
 class ModernCard(QFrame):

@@ -8,6 +8,7 @@ import base64
 import io
 import logging
 import platform
+import re
 
 log = logging.getLogger("audio_detector")
 
@@ -222,7 +223,9 @@ def analyze_screenshot(provider, img, language="English", mode="coding",
         error_msg = f"Error analyzing screenshot: {e}"
         log.error(error_msg)  # PER-007
         if callback_token:
-            callback_token(f"\n{error_msg}" if full_answer else error_msg)
+            fences = re.findall(r"^ *(?:`{3,}|~{3,})", full_answer, re.MULTILINE)
+            end = f"\n{fences[-1]}\n" if len(fences) % 2 else "\n"  # an open code block would swallow the error
+            callback_token(f"{end}{error_msg}" if full_answer else error_msg)
         full_answer = error_msg
 
     if callback_done:

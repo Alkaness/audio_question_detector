@@ -42,7 +42,7 @@ from dotenv import dotenv_values, find_dotenv
 from providers import get_provider, PROVIDER_NAMES, TRANSCRIPTION_PROVIDERS, ANSWER_PROVIDERS
 from styles import COLORS, get_stylesheet, apply_theme_palette
 from modern_widgets import (ModernButton, ModernInput, ModernToggle, ModernCard,
-                            ModernComboBox, ModernDialog, ModernConfirmDialog)
+                            ModernComboBox, ModernDialog, ModernConfirmDialog, AnswerView)
 from languages import (count_words, get_language_names, get_whisper_code, looks_like_question, question_cues,
                        SENTENCE_END)
 from context_manager import (load_context, save_context, parse_resume, write_json_atomic, keep_unreadable,
@@ -342,15 +342,28 @@ def _start_screen_analysis(window, provider, img):
         topic=window.topic
     )
     window.analysis_worker.moveToThread(window.analysis_thread)
-    window.analysis_worker.sig_start.connect(window.on_answer_start, Qt.QueuedConnection)
-    window.analysis_worker.sig_token.connect(window.on_answer_token, Qt.QueuedConnection)
-    window.analysis_worker.sig_done.connect(window.on_answer_done, Qt.QueuedConnection)
+    window.analysis_worker.sig_start.connect(window.on_analysis_start, Qt.QueuedConnection)
+    window.analysis_worker.sig_token.connect(window.on_analysis_token, Qt.QueuedConnection)
+    window.analysis_worker.sig_done.connect(window.on_analysis_done, Qt.QueuedConnection)
     window.analysis_worker.sig_done.connect(window.analysis_thread.quit, Qt.QueuedConnection)
     window.analysis_thread.started.connect(window.analysis_worker.run)
     _analysis_threads[:] = [pair for pair in _analysis_threads if pair[0].isRunning()]
     _analysis_threads.append((window.analysis_thread, window.analysis_worker))
     window.analysis_thread.start()
     return True
+
+
+class AnalysisSlots:
+    """Slots for a screen analysis, so a window can tell its tokens from an audio answer's (SCR-006)."""
+
+    def on_analysis_start(self, question):
+        self.on_answer_start(question, "screen")
+
+    def on_analysis_token(self, token):
+        self.on_answer_token(token, "screen")
+
+    def on_analysis_done(self, question, answer):
+        self.on_answer_done(question, answer, "screen")
 
 
 class AudioDetectorWorker:
@@ -1790,7 +1803,7 @@ class ConfigWindow(QWidget):
 # Window 2: Test Mode (Standard Window)
 # ═══════════════════════════════════════════════════════════════
 
-class TestModeWindow(QMainWindow):
+class TestModeWindow(AnalysisSlots, QMainWindow):
     """Test Mode — standard window with log, live transcript, and answers"""
 
     def __init__(self, device_index, sample_rate, config_window, language="English", topic="", theme="dark", whisper_prompt="", transcription_provider=None, answer_provider=None, context_prompt="", interview_mode="coding", show_all_transcriptions=True, auto_correct=True, speech_language="Auto"):
@@ -1892,8 +1905,7 @@ class TestModeWindow(QMainWindow):
         # Q&A
         qa_group = QGroupBox("Conversation & Answers")
         qa_layout = QVBoxLayout()
-        self.qa_text = QTextEdit()
-        self.qa_text.setReadOnly(True)
+        self.qa_text = AnswerView(c['text_primary'])
         self.qa_text.setStyleSheet(f"""
             QTextEdit {{
                 background-color: {c['input_bg']};
@@ -1974,42 +1986,28 @@ class TestModeWindow(QMainWindow):
         )
         self.transcript_text.moveCursor(QTextCursor.End)
 
-    def on_answer_start(self, question):
+    def on_answer_start(self, question, source="audio"):
         """Streaming: prepare question block, start empty answer"""
         if self.worker is None or self.worker.is_running:  # else keep the stream failure status
             self.status_label.setText("Processing...")
             self.status_label.setStyleSheet("color: #FF9800; font-size: 14px; font-weight: bold;")
         c = COLORS[self.theme]
-        q_bg = c['input_bg']
-        self.qa_text.append(
-            f'<div style="background-color: {q_bg}; padding: 10px; margin: 5px; border-radius: 6px; border: 1px solid {c["border"]};">' 
-            f'<b style="color: {c["accent"]};">TEXT:</b> <span style="color: {c["text_primary"]};">{esc(question)}</span></div>'
+        self.qa_text.start_answer(
+            source,
+            f'<b style="color: {c["accent"]};">TEXT:</b> <span style="color: {c["text_primary"]};">{esc(question)}</span>',
+            f'<b style="color: {c["success"]};">ANSWER:</b> '
         )
-        c2 = COLORS[self.theme]
-        a_bg = c2['card']
-        self.qa_text.append(
-            f'<div style="background-color: {a_bg}; padding: 10px; margin: 5px; border-radius: 6px; border: 1px solid {c2["border"]};">' 
-            f'<b style="color: {c2["success"]};">ANSWER:</b> <span style="color: {c2["text_primary"]};" id="streaming">'
-        )
-        self.qa_text.moveCursor(QTextCursor.End)
 
-    def on_answer_token(self, token):
-        """Streaming: append one token to current answer"""
-        cursor = self.qa_text.textCursor()
-        cursor.movePosition(QTextCursor.End)
-        cursor.insertText(token)
-        self.qa_text.setTextCursor(cursor)
-        self.qa_text.ensureCursorVisible()
+    def on_answer_token(self, token, source="audio"):
+        """Streaming: append one token to its answer"""
+        self.qa_text.add_token(source, token)
 
-    def on_answer_done(self, question, answer):
+    def on_answer_done(self, question, answer, source="audio"):
         """Streaming: finalize answer block"""
         if self.worker is None or self.worker.is_running:  # else keep the stream failure status
             self.status_label.setText("Listening...")
             self.status_label.setStyleSheet("color: #4CAF50; font-size: 14px; font-weight: bold;")
-        cursor = self.qa_text.textCursor()
-        cursor.movePosition(QTextCursor.End)
-        cursor.insertHtml('</span></div><br>')
-        self.qa_text.moveCursor(QTextCursor.End)
+        self.qa_text.finish_answer(source)
 
     def capture_and_analyze(self):
         """Capture screen and analyze with vision LLM."""
@@ -2101,7 +2099,7 @@ def _overlay_rect(geometry):
     return rect
 
 
-class OverlayWindow(QWidget):
+class OverlayWindow(AnalysisSlots, QWidget):
     """Overlay Mode — transparent fullscreen window with stealth features"""
 
     hotkey_action = pyqtSignal(str)  # emitted from the hotkey thread, handled in the GUI thread
@@ -2130,8 +2128,6 @@ class OverlayWindow(QWidget):
         self.last_answer = ""
         self.overlay_font_size = self.config.get("font_size", 16)
         self.overlay_opacity = self.config.get("overlay_opacity", 0.85)
-        self._qa_count = 0
-        
         self.current_question = ""
         self.current_answer = ""
 
@@ -2177,20 +2173,8 @@ class OverlayWindow(QWidget):
         layout.setContentsMargins(40, 40, 40, 40)
         self.setLayout(layout)
 
-        self.text_display = QTextEdit()
-        self.text_display.setReadOnly(True)
-        self.text_display.setStyleSheet(f"""
-            QTextEdit {{
-                background-color: rgba(15, 15, 15, 180);
-                color: #e0e0e0;
-                border: none;
-                border-radius: 10px;
-                padding: 20px;
-                font-family: 'Arial', 'Helvetica', sans-serif;
-                font-size: {self.overlay_font_size}px;
-                line-height: 1.6;
-            }}
-        """)
+        self.text_display = AnswerView("#FFFFFF", max_answers=50)
+        self._style_text_display()
         layout.addWidget(self.text_display)
 
         self.transcript_label = QLabel("")
@@ -2209,6 +2193,21 @@ class OverlayWindow(QWidget):
         self._transcript_timer = QTimer()
         self._transcript_timer.setSingleShot(True)
         self._transcript_timer.timeout.connect(lambda: self.transcript_label.setText(""))
+
+    def _style_text_display(self):
+        """Apply the font size. Text without its own size follows it, so all answers change (UI-015)."""
+        self.text_display.setStyleSheet(f"""
+            QTextEdit {{
+                background-color: rgba(15, 15, 15, 180);
+                color: #e0e0e0;
+                border: none;
+                border-radius: 10px;
+                padding: 20px;
+                font-family: 'Arial', 'Helvetica', sans-serif;
+                font-size: {self.overlay_font_size}px;
+                line-height: 1.6;
+            }}
+        """)
 
     def setup_stealth(self):
         if IS_WINDOWS:
@@ -2295,8 +2294,7 @@ class OverlayWindow(QWidget):
         if not self.is_silent:
             self.show()  # setWindowFlags hides the window; a hidden overlay stays hidden (UI-021)
         msg = "Interactive Mode (Clicks active)" if self.is_interactive else "Stealth Pass-Through Mode"
-        self.text_display.append(f'<div style="color: #34C759; font-size: 12px; text-align: center;">⚙ {msg}</div>')
-        self.text_display.moveCursor(QTextCursor.End)
+        self.text_display.add_html(f'<div style="color: #34C759; font-size: 12px; text-align: center;">⚙ {msg}</div>')
 
     def _scroll_overlay(self, direction):
         bar = self.text_display.verticalScrollBar()
@@ -2328,44 +2326,35 @@ class OverlayWindow(QWidget):
         if self.last_answer:
             clipboard = QApplication.clipboard()
             clipboard.setText(self.last_answer)
-            self.text_display.append(
+            self.text_display.add_html(
                 '<div style="color: #34C759; font-size: 12px; text-align: center;">'
                 '📋 Answer copied to clipboard</div>'
             )
-            self.text_display.moveCursor(QTextCursor.End)
         else:
-            self.text_display.append(
+            self.text_display.add_html(
                 '<div style="color: #FF453A; font-size: 12px; text-align: center;">'
                 'No answer to copy yet</div>'
             )
-            self.text_display.moveCursor(QTextCursor.End)
 
     def _change_font_size(self, delta):
         self.overlay_font_size = max(10, min(60, self.overlay_font_size + delta))
         self.config["font_size"] = self.overlay_font_size
         self._config_save_timer.start()
-        
-        # Apply font size directly to widget default font
-        font = self.text_display.font()
-        font.setPointSize(self.overlay_font_size)
-        self.text_display.setFont(font)
-
-        self.text_display.append(
+        self._style_text_display()
+        self.text_display.add_html(
             f'<div style="color: #98989D; font-size: 12px; text-align: center;">'
             f'Font size: {self.overlay_font_size}px</div>'
         )
-        self.text_display.moveCursor(QTextCursor.End)
 
     def _change_opacity(self, delta):
         self.overlay_opacity = max(0.2, min(1.0, self.overlay_opacity + delta))
         self.setWindowOpacity(self.overlay_opacity)
         self.config["overlay_opacity"] = self.overlay_opacity
         self._config_save_timer.start()
-        self.text_display.append(
+        self.text_display.add_html(
             f'<div style="color: #98989D; font-size: 12px; text-align: center;">'
             f'Opacity: {int(self.overlay_opacity * 100)}%</div>'
         )
-        self.text_display.moveCursor(QTextCursor.End)
 
     def _capture_screen(self):
         if _portal_request is not None or not screen_capture.is_available():
@@ -2374,7 +2363,7 @@ class OverlayWindow(QWidget):
         provider = self.answer_provider
         if not provider or not provider.supports_vision():
             log.error("Vision provider not available")  # PER-007
-            self.text_display.append(
+            self.text_display.add_html(
                 '<div style="color: #FF453A; font-size: 12px; text-align: center;">'
                 'Vision provider not available</div>'
             )
@@ -2398,7 +2387,7 @@ class OverlayWindow(QWidget):
 
             if is_image_black(img):
                 log.error("The screenshot is black, so it was not analyzed.")  # PER-007
-                self.text_display.append(
+                self.text_display.add_html(
                     '<div style="color: #FF9500; font-size: 13px; text-align: center; font-weight: bold; margin: 10px 0;">'
                     '⚠️ The screenshot is black, so it was not analyzed.<br>'
                     'Under Wayland, switch your session to Xorg (X11) at the login screen.</div>'
@@ -2409,15 +2398,6 @@ class OverlayWindow(QWidget):
 
         self.selector = ScreenSelector(on_captured)
         self.selector.show()
-
-    def _trim_old_entries(self):
-        """Keep overlay text buffer bounded to max 50 entries."""
-        self._qa_count += 1
-        if self._qa_count > 50:
-            cursor = self.text_display.textCursor()
-            cursor.movePosition(QTextCursor.Start)
-            cursor.movePosition(QTextCursor.Down, QTextCursor.KeepAnchor, 8)
-            cursor.removeSelectedText()
 
     def on_transcription(self, text, is_question):
         if self.is_silent:
@@ -2432,36 +2412,23 @@ class OverlayWindow(QWidget):
         if level in ("warning", "error"):
             getattr(log, level)(message)  # PER-007
         if level == "error":
-            self.text_display.append(
+            self.text_display.add_html(
                 f'<div style="color: #FF453A; font-size: 12px; margin: 4px 0;">⚠ {esc(message)}</div>'
             )
-            self.text_display.moveCursor(QTextCursor.End)
 
-    def on_answer_start(self, question):
-        self._trim_old_entries()
-        fs = self.overlay_font_size
-        self.text_display.append(
-            f'<div style="margin-bottom: 5px; margin-top: 15px;">'
-            f'<div style="color: #0A84FF; font-size: {fs - 2}px; margin-bottom: 4px; font-weight: bold;">'
-            f'Q: {esc(question)}</div>'
-            f'<div style="color: #FFFFFF; font-size: {fs}px; line-height: 1.4;">'
-            f'A: '
+    def on_answer_start(self, question, source="audio"):
+        self.text_display.start_answer(
+            source,
+            f'<b style="color: #0A84FF;">Q: {esc(question)}</b>',
+            '<span style="color: #FFFFFF;">A: </span>'
         )
-        self.text_display.moveCursor(QTextCursor.End)
 
-    def on_answer_token(self, token):
-        cursor = self.text_display.textCursor()
-        cursor.movePosition(QTextCursor.End)
-        cursor.insertText(token)
-        self.text_display.setTextCursor(cursor)
-        self.text_display.ensureCursorVisible()
+    def on_answer_token(self, token, source="audio"):
+        self.text_display.add_token(source, token)
 
-    def on_answer_done(self, question, answer):
+    def on_answer_done(self, question, answer, source="audio"):
         self.last_answer = answer
-        cursor = self.text_display.textCursor()
-        cursor.movePosition(QTextCursor.End)
-        cursor.insertHtml('</div></div>')
-        self.text_display.moveCursor(QTextCursor.End)
+        self.text_display.finish_answer(source)
 
     def start_detection(self):
         signals = WorkerSignals()

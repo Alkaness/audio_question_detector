@@ -264,7 +264,7 @@ All hotkeys require **double-press** within 400ms:
 
 **Stop Session** in the tray menu also closes the overlay and returns to Settings.
 
-> **Note:** the focused app receives the hotkeys too. In a browser, a double `F5` reloads the page, which can drop a web call. Configurable hotkeys are proposed in `specs/changes/0007-ux-backlog.md`.
+> **Note:** the focused app receives the hotkeys too. In a browser, a double `F5` reloads the page, which can drop a web call. Configurable hotkeys are planned as a separate change.
 
 ## Screen Sharing Privacy
 

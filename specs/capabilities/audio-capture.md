@@ -36,7 +36,6 @@ Verify: test
 
 ### CAP-010 Transcription keeps up while answering
 WHILE an answer is being generated, THE worker SHALL keep cutting, transcribing and emitting new chunks. THE worker SHALL answer questions one at a time, in the order it detected them.
-Known gap: in Overlay Mode an error shown while an answer streams appears inside that answer, because both are drawn in the same text area. Proposal 0007 changes how answers are drawn.
 Verify: test
 
 ### CAP-011 16 kHz capture

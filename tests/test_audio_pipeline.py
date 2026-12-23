@@ -1,6 +1,7 @@
 import contextlib
 import subprocess
 import threading
+import time
 
 import numpy as np
 import pytest
@@ -105,6 +106,18 @@ def test_cap_004_transcription_error_is_logged_once_until_success():
     assert errors == [("Transcription error: Error code: 401 - Invalid API Key", "error")] * 2
 
 
+def test_cap_004_answer_errors_do_not_repeat_a_transcription_error(monkeypatch):
+    # The answer thread fails between two failing transcriptions; the transcription error still shows once.
+    monkeypatch.setattr(app, "WEBRTC_VAD_AVAILABLE", False)
+    worker = make_worker(transcription_provider=FakeProvider(error=RuntimeError("stt down")),
+                         answer_provider=FakeProvider(tokens=[], error=RuntimeError("llm down")))
+    worker.transcribe_audio(tone(1))
+    worker.answer_question("What is Kafka?")
+    worker.transcribe_audio(tone(1))
+    errors = [message for message, level in worker.signals.of("log") if level == "error"]
+    assert errors == ["Transcription error: stt down", "Answer generation error: llm down"]
+
+
 def test_cap_005_stopped_once_when_stream_fails(monkeypatch):
     def broken_stream(**kwargs):
         raise RuntimeError("Invalid sample rate")
@@ -184,3 +197,196 @@ def test_cap_007_default_source_restored_on_quit():
     """)
     assert result.returncode == 0, result.stderr[-2000:]
     assert "RESTORED" in result.stdout
+
+
+def utterances(count):
+    """0.1 s blocks of `count` utterances, each 2.5 s of speech and a 1 s pause, so each becomes one chunk (CAP-002)."""
+    one = [np.full((1600, 1), 0.5, dtype=np.float32)] * 25 + [np.zeros((1600, 1), dtype=np.float32)] * 10
+    return one * count
+
+
+def wait_for(condition, timeout=5):
+    deadline = time.monotonic() + timeout
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+
+class Transcripts(FakeProvider):
+    """Transcribes each chunk to the next of `texts`."""
+
+    def __init__(self, *texts):
+        super().__init__()
+        self.texts = list(texts)
+
+    def transcribe(self, wav_buffer, language="en", prompt=""):
+        self.transcript = self.texts.pop(0) if self.texts else ""
+        return super().transcribe(wav_buffer, language, prompt)
+
+
+class HeldAnswers(FakeProvider):
+    """Streams no answer until `release` is set, like a slow model."""
+
+    def __init__(self, release):
+        super().__init__()
+        self.release = release
+
+    def answer_stream(self, messages, model=None, **kwargs):
+        self.release.wait(10)
+        yield from super().answer_stream(messages, model, **kwargs)
+
+
+def test_cap_010_transcribes_while_answering_and_answers_in_order(monkeypatch):
+    monkeypatch.setattr(app, "WEBRTC_VAD_AVAILABLE", False)
+    monkeypatch.setattr(app.sd, "InputStream", lambda **kwargs: contextlib.nullcontext())
+    questions = ["What is Docker?", "What is Kafka?", "Why use Redis?"]
+    release = threading.Event()
+    worker = make_worker(transcription_provider=Transcripts(*questions), answer_provider=HeldAnswers(release))
+    for block in utterances(3):
+        worker.audio_queue.put(block)
+    thread = threading.Thread(target=worker.run, daemon=True)
+    thread.start()
+    try:
+        wait_for(lambda: len(worker.signals.of("transcription")) == 3)
+        release.set()
+        wait_for(lambda: len(worker.signals.of("answer_done")) == 3)
+    finally:
+        release.set()
+        worker.stop()
+        thread.join(5)
+    watched = ("transcription", "answer_start", "answer_done")
+    events = [event[:2] for event in worker.signals.events if event[0] in watched]
+    # The later chunks were transcribed while the first answer was held back.
+    assert events.index(("transcription", questions[2])) < events.index(("answer_done", questions[0]))
+    # One answer at a time, in the order the questions were detected.
+    assert [e for e in events if e[0] != "transcription"] == [
+        (name, question) for question in questions for name in ("answer_start", "answer_done")]
+    worker.answer_thread.join(5)
+
+
+class Device:
+    """Stands in for sounddevice: the input `name` accepts `rates` and reports `default` as its default rate."""
+
+    def __init__(self, name, default, rates):
+        self.name, self.default, self.rates = name, default, rates
+
+    def check_input_settings(self, device=None, channels=None, dtype=None, extra_settings=None, samplerate=None):
+        if device != self.name or samplerate not in self.rates:
+            raise app.sd.PortAudioError("Invalid sample rate")
+
+    def query_devices(self, device=None, kind=None):
+        return {"name": "Microphone", "default_samplerate": float(self.default)}
+
+
+@pytest.mark.parametrize("rates, expected", [({16000, 44100}, 16000), ({44100}, 44100)],
+                         ids=["accepts 16 kHz", "rejects 16 kHz"])
+def test_cap_011_records_at_16_khz_when_the_device_accepts_it(make_config_window, monkeypatch, rates, expected):
+    device = Device("mic", default=44100, rates=rates)
+    monkeypatch.setattr(app, "IS_LINUX", False)  # the selected source is the device itself, no pactl
+    monkeypatch.setattr(app.sd, "check_input_settings", device.check_input_settings)
+    monkeypatch.setattr(app.sd, "query_devices", device.query_devices)
+    assert make_config_window().get_device_config() == ("mic", "mic", expected)
+
+
+class Corrector(FakeProvider):
+    """Transcribes to `transcript` and corrects any text to `corrected`."""
+
+    def __init__(self, transcript, corrected):
+        super().__init__(transcript=transcript)
+        self.corrected = corrected
+
+    def correct_text(self, text):
+        return self.corrected
+
+
+def rejections(worker):
+    return [args for args in worker.signals.of("log") if args[0].startswith("Correction rejected")]
+
+
+@pytest.mark.parametrize("transcript, corrected", [
+    ("How does garbage collection work?", "Як працює збирач сміття?"),
+    ("What is a database index?", "What exactly is a database index?"),
+], ids=["translated, one word fewer", "one word more"])
+def test_cap_012_correction_with_other_word_count_is_rejected(monkeypatch, transcript, corrected):
+    monkeypatch.setattr(app, "WEBRTC_VAD_AVAILABLE", False)
+    worker = make_worker(transcription_provider=Corrector(transcript, corrected), auto_correct=True)
+    worker.process_chunk(tone(2))
+    assert worker.signals.of("transcription") == [(transcript, True)]
+    assert [level for _, level in rejections(worker)] == ["warning"]
+
+
+def test_cap_012_correction_with_same_word_count_is_kept(monkeypatch):
+    monkeypatch.setattr(app, "WEBRTC_VAD_AVAILABLE", False)
+    corrected = "What is a Docker container?"
+    worker = make_worker(transcription_provider=Corrector("what is a doker container", corrected), auto_correct=True)
+    worker.process_chunk(tone(2))
+    assert worker.signals.of("transcription") == [(corrected, True)]
+    assert rejections(worker) == []
+
+
+@pytest.mark.parametrize("transcript, corrected", [
+    ("什么是数据库索引？", "数据库索引是一种加快查询的数据结构。"),
+    ("データベースのインデックスとは何ですか？", "検索を速くする仕組みです。"),
+    ("ดัชนีฐานข้อมูลคืออะไร?", "ดัชนีช่วยให้ค้นหาข้อมูลได้เร็วขึ้น"),
+], ids=["Chinese", "Japanese", "Thai"])
+def test_cap_012_correction_with_other_letter_count_is_rejected(monkeypatch, transcript, corrected):
+    # Written without spaces, so each of these texts is one word for str.split().
+    monkeypatch.setattr(app, "WEBRTC_VAD_AVAILABLE", False)
+    worker = make_worker(transcription_provider=Corrector(transcript, corrected), auto_correct=True)
+    worker.process_chunk(tone(2))
+    assert worker.signals.of("transcription") == [(transcript, True)]
+    assert rejections(worker) == [("Correction rejected (word count changed)", "warning")]
+
+
+@pytest.mark.parametrize("transcript, corrected", [
+    ("什么是数据酷锁引", "什么是数据库索引？"),
+    ("什么是 dokker compose 容起", "什么是DockerCompose容器？"),
+    ("ดัชนีฐานขอมูลคืออะไร", "ดัชนีฐานข้อมูลคืออะไร?"),
+], ids=["Chinese", "English words joined in Chinese text", "Thai tone mark added"])
+def test_cap_012_correction_with_same_letter_count_is_kept(monkeypatch, transcript, corrected):
+    monkeypatch.setattr(app, "WEBRTC_VAD_AVAILABLE", False)
+    worker = make_worker(transcription_provider=Corrector(transcript, corrected), auto_correct=True)
+    worker.process_chunk(tone(2))
+    assert worker.signals.of("transcription") == [(corrected, True)]
+    assert rejections(worker) == []
+
+
+@pytest.mark.parametrize("hallucination", [
+    "Thank you for watching!", "thank you for watching", "THANK YOU FOR WATCHING?",
+    "  Subtitles by the Amara.org community. ", "Субтитры сделал DimaTorzok", "Редактор субтитров А. Синецкая",
+])
+def test_cap_013_hallucination_is_dropped(monkeypatch, hallucination):
+    monkeypatch.setattr(app, "WEBRTC_VAD_AVAILABLE", False)
+    provider = FakeProvider()
+    worker = make_worker(transcription_provider=provider)
+    for text in (hallucination, "We use Postgres.", "What is Docker?"):
+        provider.transcript = text
+        worker.process_chunk(tone(2))
+    assert worker.signals.of("transcription") == [("We use Postgres.", False), ("What is Docker?", True)]
+    next_prompt = provider.transcribe_calls[1][1].lower()
+    assert "watching" not in next_prompt and "amara" not in next_prompt
+    question, earlier = worker.questions.get_nowait()
+    assert (question, list(earlier)) == ("What is Docker?", ["We use Postgres."])
+    assert worker.questions.empty()
+
+
+def test_cap_013_phrase_with_other_words_is_kept(monkeypatch):
+    monkeypatch.setattr(app, "WEBRTC_VAD_AVAILABLE", False)
+    text = "Thank you for watching, what is Docker?"
+    worker = make_worker(transcription_provider=FakeProvider(transcript=text))
+    worker.process_chunk(tone(2))
+    assert worker.signals.of("transcription") == [(text, True)]
+    assert worker.questions.get_nowait()[0] == text
+
+
+def broken_stream(**kwargs):
+    raise RuntimeError("Device unavailable")
+
+
+def test_cap_010_waiting_questions_are_answered_after_the_stream_fails(monkeypatch):
+    monkeypatch.setattr(app.sd, "InputStream", broken_stream)
+    worker = make_worker()
+    for question in ("What is Docker?", "What is Kafka?"):
+        worker.questions.put((question, []))
+    worker.run()
+    worker.answer_thread.join(5)
+    assert [question for question, _ in worker.signals.of("answer_done")] == ["What is Docker?", "What is Kafka?"]

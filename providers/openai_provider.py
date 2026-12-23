@@ -8,7 +8,7 @@ try:
 except ImportError:
     OPENAI_AVAILABLE = False
 
-from providers.base import AIProvider
+from providers.base import CORRECTION_PROMPT, AIProvider
 
 
 def _reasoning_options(model):
@@ -105,16 +105,7 @@ class OpenAIProvider(AIProvider):
             return ""
         correction = self.client.chat.completions.create(
             messages=[
-                {"role": "system", "content":
-                    "You are a speech recognition text corrector.\n"
-                    "Strict rules:\n"
-                    "1. Fix ONLY individual words that are obviously garbled IT terms\n"
-                    "2. NEVER add new words or sentences\n"
-                    "3. NEVER delete words\n"
-                    "4. NEVER explain or expand the text\n"
-                    "5. The word count in your response must match the original\n"
-                    "6. If the text is already correct, return it unchanged\n"
-                    "Examples: 'paithan' → 'Python', 'rest apay' → 'REST API', 'dokker' → 'Docker'."},
+                {"role": "system", "content": CORRECTION_PROMPT},
                 {"role": "user", "content": text}
             ],
             model=self.models["correction"],

@@ -360,3 +360,13 @@ def test_ui_021_click_through_keeps_a_hidden_overlay_hidden(make_overlay):
     assert overlay.isVisible()
     click_through = bool(overlay.windowFlags() & Qt.WindowTransparentForInput)
     assert click_through == (not overlay.is_interactive)
+
+
+def test_late_answer_keeps_the_stream_error_status(make_test_window):
+    # Answers can finish after the audio stream failed (CAP-010); the status keeps saying so.
+    window = make_test_window()
+    window.worker = make_worker()  # not running, as after a stream failure
+    window.on_worker_stopped("error")
+    window.on_answer_start("What is Kafka?")
+    window.on_answer_done("What is Kafka?", "A log.")
+    assert window.status_label.text() == "Error / Stopped"

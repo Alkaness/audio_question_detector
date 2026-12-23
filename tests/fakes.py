@@ -89,6 +89,12 @@ def make_worker(**kwargs):
     return app.AudioDetectorWorker(None, **kwargs)
 
 
+def answer_waiting(worker):
+    """Answer every question the worker has queued, in order, on this thread instead of the answer thread."""
+    while not worker.questions.empty():
+        worker.answer_question(*worker.questions.get_nowait())
+
+
 def run_isolated(code, timeout=60):
     """Run `code` in a fresh interpreter. Use it for bugs that abort the whole process."""
     return subprocess.run(

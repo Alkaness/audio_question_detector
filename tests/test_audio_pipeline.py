@@ -459,6 +459,33 @@ def test_cap_012_correction_with_same_word_count_is_kept(monkeypatch):
     assert rejections(worker) == []
 
 
+@pytest.mark.parametrize("transcript, corrected", [
+    ("什么是数据库索引？", "数据库索引是一种加快查询的数据结构。"),
+    ("データベースのインデックスとは何ですか？", "検索を速くする仕組みです。"),
+    ("ดัชนีฐานข้อมูลคืออะไร?", "ดัชนีช่วยให้ค้นหาข้อมูลได้เร็วขึ้น"),
+], ids=["Chinese", "Japanese", "Thai"])
+def test_cap_012_correction_with_other_letter_count_is_rejected(monkeypatch, transcript, corrected):
+    # Written without spaces, so each of these texts is one word for str.split().
+    monkeypatch.setattr(app, "WEBRTC_VAD_AVAILABLE", False)
+    worker = make_worker(transcription_provider=Corrector(transcript, corrected), auto_correct=True)
+    worker.process_chunk(tone(2))
+    assert worker.signals.of("transcription") == [(transcript, True)]
+    assert rejections(worker) == [("Correction rejected (word count changed)", "warning")]
+
+
+@pytest.mark.parametrize("transcript, corrected", [
+    ("什么是数据酷锁引", "什么是数据库索引？"),
+    ("什么是 dokker compose 容起", "什么是DockerCompose容器？"),
+    ("ดัชนีฐานขอมูลคืออะไร", "ดัชนีฐานข้อมูลคืออะไร?"),
+], ids=["Chinese", "English words joined in Chinese text", "Thai tone mark added"])
+def test_cap_012_correction_with_same_letter_count_is_kept(monkeypatch, transcript, corrected):
+    monkeypatch.setattr(app, "WEBRTC_VAD_AVAILABLE", False)
+    worker = make_worker(transcription_provider=Corrector(transcript, corrected), auto_correct=True)
+    worker.process_chunk(tone(2))
+    assert worker.signals.of("transcription") == [(corrected, True)]
+    assert rejections(worker) == []
+
+
 @pytest.mark.parametrize("hallucination", [
     "Thank you for watching!", "thank you for watching", "THANK YOU FOR WATCHING?",
     "  Subtitles by the Amara.org community. ", "Субтитры сделал DimaTorzok", "Редактор субтитров А. Синецкая",

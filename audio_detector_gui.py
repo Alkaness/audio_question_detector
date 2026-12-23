@@ -43,7 +43,8 @@ from providers import get_provider, PROVIDER_NAMES, TRANSCRIPTION_PROVIDERS, ANS
 from styles import COLORS, get_stylesheet, apply_theme_palette
 from modern_widgets import (ModernButton, ModernInput, ModernToggle, ModernCard,
                             ModernComboBox, ModernDialog, ModernConfirmDialog)
-from languages import get_language_names, get_whisper_code, looks_like_question, question_cues, SENTENCE_END
+from languages import (count_words, get_language_names, get_whisper_code, looks_like_question, question_cues,
+                       SENTENCE_END)
 from context_manager import (load_context, save_context, parse_resume, write_json_atomic, keep_unreadable,
                              build_context_prompt, get_resume_summary)
 import screen_capture
@@ -430,7 +431,7 @@ class AudioDetectorWorker:
     def correct_transcription(self, raw_text):
         try:
             corrected = self.transcription_provider.correct_text(raw_text)
-            if len(corrected.split()) != len(raw_text.split()):
+            if count_words(corrected) != count_words(raw_text):
                 self.signals.log.emit("Correction rejected (word count changed)", "warning")
                 return raw_text
             return corrected

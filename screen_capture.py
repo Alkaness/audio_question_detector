@@ -220,6 +220,7 @@ def analyze_screenshot(provider, img, language="English", mode="coding",
             raise RuntimeError("The model returned an empty answer.")
     except Exception as e:
         error_msg = f"Error analyzing screenshot: {e}"
+        log.error(error_msg)  # PER-007
         if callback_token:
             callback_token(f"\n{error_msg}" if full_answer else error_msg)
         full_answer = error_msg

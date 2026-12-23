@@ -38,7 +38,7 @@ except ImportError:  # no D-Bus, so no screenshot portal (SCR-009)
 
 import sounddevice as sd
 import numpy as np
-from dotenv import find_dotenv, load_dotenv
+from dotenv import dotenv_values, find_dotenv
 from providers import get_provider, PROVIDER_NAMES, TRANSCRIPTION_PROVIDERS, ANSWER_PROVIDERS
 from styles import COLORS, get_stylesheet, apply_theme_palette
 from modern_widgets import (ModernButton, ModernInput, ModernToggle, ModernCard,
@@ -112,9 +112,14 @@ log = logging.getLogger("audio_detector")
 
 
 def load_api_keys():
-    """The environment, then .env, then ~/.audio_detector.env: a later source never replaces a key (PER-008)."""
-    load_dotenv(DOTENV_FILE)
-    load_dotenv(KEY_FILE)
+    """The environment, then .env, then ~/.audio_detector.env: a later source never replaces a key (PER-008).
+
+    An empty value in a file counts as no key. A variable set in the environment is kept even when it is empty.
+    """
+    for path in (DOTENV_FILE, KEY_FILE):
+        for name, value in dotenv_values(path).items():
+            if value and name not in os.environ:
+                os.environ[name] = value
 
 
 class _HideApiKeys(logging.Filter):
@@ -2313,6 +2318,7 @@ class OverlayWindow(QWidget):
 
         provider = self.answer_provider
         if not provider or not provider.supports_vision():
+            log.error("Vision provider not available")  # PER-007
             self.text_display.append(
                 '<div style="color: #FF453A; font-size: 12px; text-align: center;">'
                 'Vision provider not available</div>'
@@ -2336,6 +2342,7 @@ class OverlayWindow(QWidget):
                 return
 
             if is_image_black(img):
+                log.error("The screenshot is black, so it was not analyzed.")  # PER-007
                 self.text_display.append(
                     '<div style="color: #FF9500; font-size: 13px; text-align: center; font-weight: bold; margin: 10px 0;">'
                     '⚠️ The screenshot is black, so it was not analyzed.<br>'

@@ -44,8 +44,14 @@ THE app SHALL write each warning and error that it prints to the console or show
 Verify: test
 
 #### PER-008 API key file
-THE app SHALL read API keys from the environment, then from `.env` (searched from the script's folder when run from source, from the working directory when packaged), then from `~/.audio_detector.env`. A key found in an earlier source SHALL NOT be replaced by a later one. IF the selected provider has no key, THEN the error shown when a session starts SHALL name `~/.audio_detector.env`.
+THE app SHALL read API keys from the environment, then from `.env` (searched from the script's folder when run from source, from the working directory when packaged), then from `~/.audio_detector.env`. A key found in an earlier source SHALL NOT be replaced by a later one. An empty value in `.env` or `~/.audio_detector.env` SHALL count as no key. IF the selected provider has no key, THEN the error shown when a session starts SHALL name `~/.audio_detector.env`.
+Known limit: a variable set in the environment counts even when it is empty.
 Verify: test
+
+## Changed in the code review, before the merge
+
+- **PER-008: an empty value in `.env` or `~/.audio_detector.env` counts as no key.** A line such as `GROQ_API_KEY=` in `.env` set the variable to an empty string, and `load_dotenv` never replaces a variable that exists. The key in `~/.audio_detector.env` was ignored, while the error at session start told the user to put the key there. `load_api_keys()` now sets only non-empty values. An empty variable in the environment still counts as set: the tests rely on it to keep the real `.env` out.
+- **PER-007: three messages in session windows did not reach the log file.** They were a failed screen analysis in both modes, and in the overlay a provider without vision and a black screenshot. The code wrote them to the window without `log_message`. They are now logged as errors, and what the windows show is unchanged. The requirement text did not change.
 
 ## Open questions
 

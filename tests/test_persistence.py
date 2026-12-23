@@ -12,12 +12,13 @@ from types import SimpleNamespace
 import docx
 import numpy as np
 import pytest
+from PIL import Image
 
 import audio_detector_gui as app
 import context_manager
 import screen_capture
 from context_manager import load_context, parse_resume, save_context
-from fakes import REPO_ROOT, FakeProvider, make_worker
+from fakes import REPO_ROOT, FakeProvider, make_worker, run_isolated
 from providers import get_provider
 
 TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}")
@@ -213,7 +214,7 @@ def log_lines_with(text):
 
 
 def import_copy_of_app(tmp_path, packaged=False):
-    """Import a copy of the app in a fresh interpreter whose working directory is `work`; return its file names.
+    """Import a copy of the app in a fresh interpreter whose working directory is `work`; return its files and Groq key.
 
     The copy's folder `app` and `work` each hold a .env, so the search for .env never reaches the repo's own.
     """
@@ -227,7 +228,8 @@ def import_copy_of_app(tmp_path, packaged=False):
         if {packaged}:
             sys.frozen = True  # what PyInstaller sets
         import audio_detector_gui as app
-        print(json.dumps({{name: str(getattr(app, name)) for name in ("DOTENV_FILE", "KEY_FILE", "LOG_FILE")}}))
+        print(json.dumps({{name: str(getattr(app, name)) for name in
+                          ("DOTENV_FILE", "KEY_FILE", "LOG_FILE", "GROQ_API_KEY")}}))
     """), encoding="utf-8")
     result = subprocess.run(
         [sys.executable, "start.py"], cwd=tmp_path / "work",
@@ -267,6 +269,60 @@ def test_per_007_console_problems_go_to_the_log_file(fail, text):
     fail()
     lines = log_lines_with(text)
     assert len(lines) == 1 and re.search(r"WARNING|ERROR", lines[0]) and TIMESTAMP.search(lines[0]), lines
+
+
+def test_per_007_console_messages_go_through_the_logger():
+    """The only print() reports that the log file itself cannot be written."""
+    files = [path for path in REPO_ROOT.glob("*.py") if path.name != "build.py"] + list(REPO_ROOT.glob("providers/*.py"))
+    prints = [line.strip() for path in files for line in path.read_text(encoding="utf-8").splitlines()
+              if re.search(r"\bprint\(", line)]
+    assert len(prints) == 1 and "Cannot write the log file" in prints[0], prints
+
+
+def test_per_007_startup_warnings_go_to_the_log_file():
+    # Runs main() in its own process; the settings window quits the app as soon as it is shown.
+    result = run_isolated(f"""
+        import os
+        from pathlib import Path
+        from PyQt5.QtCore import QTimer
+        import audio_detector_gui as app
+
+        app.LOG_FILE = Path({str(app.LOG_FILE)!r})
+        app.IS_LINUX, app.EVDEV_AVAILABLE = True, False
+        os.environ["XDG_SESSION_TYPE"] = "wayland"
+        app.portal_available = lambda: False
+        app.get_audio_sources = lambda: []
+        app.ConfigWindow.check_for_updates = lambda self: None
+        app.ConfigWindow.show = lambda self: QTimer.singleShot(0, app.QApplication.quit)
+        app.main()
+    """)
+    assert result.returncode == 0, result.stderr[-2000:]
+    for text in ("evdev not installed", "Wayland session detected", "No API keys set"):
+        assert len(log_lines_with(text)) == 1, text
+
+
+@pytest.mark.parametrize("provider, text", [
+    (FakeProvider(tokens=["Use a heap"], error=RuntimeError("rate limited")), "rate limited"),
+    (FakeProvider(tokens=[]), "The model returned an empty answer"),
+], ids=["provider error", "empty answer"])
+def test_per_007_screen_analysis_errors_go_to_the_log_file_without_the_answer(provider, text):
+    app.setup_logging()
+    screen_capture.analyze_screenshot(provider, Image.new("RGB", (40, 30), "white"))
+    lines = log_lines_with(text)
+    assert len(lines) == 1 and "ERROR" in lines[0], lines
+    assert not log_lines_with("heap")
+
+
+def test_per_007_overlay_capture_problems_go_to_the_log_file(make_overlay):
+    app.setup_logging()
+    make_overlay(answer_provider=FakeProvider(vision=False))._capture_screen()
+    overlay = make_overlay()
+    overlay._launch_selector_overlay(FakeProvider())
+    overlay.selector.close()
+    overlay.selector.callback(Image.new("RGB", (40, 30), "black"))
+    for text in ("Vision provider not available", "screenshot is black"):
+        lines = log_lines_with(text)
+        assert len(lines) == 1 and "ERROR" in lines[0], (text, lines)
 
 
 def test_per_007_no_transcript_answer_or_resume_in_the_log_file(make_test_window, make_overlay, monkeypatch):
@@ -349,12 +405,39 @@ def test_per_008_a_key_from_an_earlier_source_is_kept(monkeypatch, tmp_path):
     assert os.environ.get("OPENAI_API_KEY") == "sk-fake-dotenv"  # .env before the key file
 
 
+def test_per_008_an_empty_value_in_dotenv_does_not_hide_the_key_file(monkeypatch, tmp_path):
+    monkeypatch.delenv("GROQ_API_KEY")
+    monkeypatch.delenv("OPENAI_API_KEY")
+    dotenv = tmp_path / "project.env"
+    monkeypatch.setattr(app, "DOTENV_FILE", str(dotenv))
+    write_env_file(dotenv, GROQ_API_KEY="")
+    write_env_file(app.KEY_FILE, GROQ_API_KEY="gsk_fake_key_file", OPENAI_API_KEY="")
+    app.load_api_keys()
+    assert os.environ.get("GROQ_API_KEY") == "gsk_fake_key_file"
+    assert "OPENAI_API_KEY" not in os.environ  # empty in the key file: no key either
+
+
+def test_per_008_an_empty_variable_in_the_environment_is_kept(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "")
+    write_env_file(app.KEY_FILE, GROQ_API_KEY="gsk_fake_key_file")
+    app.load_api_keys()
+    assert os.environ.get("GROQ_API_KEY") == ""
+
+
 @pytest.mark.parametrize("packaged", [False, True], ids=["from source", "packaged"])
 def test_per_008_dotenv_and_key_file_locations(tmp_path, packaged):
     names = import_copy_of_app(tmp_path, packaged)
     expected = tmp_path / ("work" if packaged else "app") / ".env"  # working directory, or the script's folder
     assert names["DOTENV_FILE"] and Path(names["DOTENV_FILE"]).resolve() == expected.resolve(), names
     assert names["KEY_FILE"] == str(Path.home() / ".audio_detector.env")
+
+
+def test_per_008_the_app_reads_the_key_file_when_it_starts(tmp_path, monkeypatch):
+    monkeypatch.delenv("GROQ_API_KEY")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    write_env_file(tmp_path / ".audio_detector.env", GROQ_API_KEY="gsk_fake_key_file")
+    assert import_copy_of_app(tmp_path)["GROQ_API_KEY"] == "gsk_fake_key_file"
 
 
 @pytest.mark.parametrize("provider", ["groq", "openai"])

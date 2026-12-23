@@ -44,7 +44,8 @@ THE app SHALL write each warning and error that it prints to the console or show
 Verify: test
 
 ### PER-008 API key file
-THE app SHALL read API keys from the environment, then from `.env` (searched from the script's folder when run from source, from the working directory when packaged), then from `~/.audio_detector.env`. A key found in an earlier source SHALL NOT be replaced by a later one. IF the selected provider has no key, THEN the error shown when a session starts SHALL name `~/.audio_detector.env`.
+THE app SHALL read API keys from the environment, then from `.env` (searched from the script's folder when run from source, from the working directory when packaged), then from `~/.audio_detector.env`. A key found in an earlier source SHALL NOT be replaced by a later one. An empty value in `.env` or `~/.audio_detector.env` SHALL count as no key. IF the selected provider has no key, THEN the error shown when a session starts SHALL name `~/.audio_detector.env`.
+Known limit: a variable set in the environment counts even when it is empty.
 Verify: test
 
 ### PER-009 Unreadable files are kept

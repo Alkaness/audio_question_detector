@@ -1,6 +1,6 @@
 # 0018 Refresh keeps the chosen source
 
-Status: proposed
+Status: implemented
 Capabilities: ui-sessions
 
 ## Why
@@ -36,14 +36,14 @@ Manual, on Windows and on macOS. Needs a USB microphone and the project's Python
 
 ## Tasks
 
-- [ ] Tests for UI-025, named `test_ui_025_...`, failing before the change (on each of Linux, Windows and macOS with `connect_sources`):
+- [x] Tests for UI-025, named `test_ui_025_...`, failing before the change (on each of Linux, Windows and macOS with `connect_sources`):
   - the second source is chosen, the refresh keeps it, also when a device was added in front of it
   - the chosen source is gone: the saved one is selected, or the first if the saved one is gone too
   - "No devices found", then the saved source is back and is not first: it is selected
   - a session started after a refresh records the chosen source and saves its identifier
-- [ ] Code change in `refresh_sources`: take `currentData(SOURCE_ID_ROLE)`, or the saved `source_name` if there is none, before `clear()`; select it after refilling. Remove the now duplicate selection in `__init__` (`:1556-1558`)
-- [ ] UI-025 merged into `specs/capabilities/ui-sessions.md`
-- [ ] This file moved to `specs/changes/archive/`
+- [x] Code change in `refresh_sources`: take `currentData(SOURCE_ID_ROLE)` before `clear()`; after refilling, select it, or the saved `source_name` if it is missing. Remove the now duplicate selection in `__init__` (`:1556-1558`)
+- [x] UI-025 merged into `specs/capabilities/ui-sessions.md`
+- [x] This file moved to `specs/changes/archive/`
 
 ## Verification
 

@@ -524,6 +524,102 @@ def choose(combo, text):
     QApplication.processEvents()
 
 
+HOST_APIS = {"LINUX": None, "WINDOWS": "Windows WASAPI", "MACOS": "Core Audio"}
+GET_DEVICE_CONFIG = app.ConfigWindow.get_device_config  # the real one, which start_sessions replaces
+
+
+@pytest.fixture(params=list(HOST_APIS))
+def platform(request):
+    return request.param
+
+
+@pytest.fixture
+def plug_in(connect_sources, platform):
+    """Connect exactly the named devices on `platform`, in this order."""
+    def connect(*names):
+        api = HOST_APIS[platform]
+        connect_sources(platform, *[(name, api, 1) if api else (f"alsa_input.{name}", name) for name in names])
+
+    return connect
+
+
+@pytest.mark.parametrize("added", [(), ("Webcam",)], ids=["same devices", "device added in front"])
+def test_ui_025_refresh_keeps_the_chosen_source(make_config_window, start_sessions, plug_in, added):
+    plug_in("Line In", "Microphone", "Headset")
+    saved = make_config_window()
+    choose(saved.source_combo, "Headset")  # not the chosen one, so selecting the saved source is not enough
+    saved.launch_mode()
+    saved.session.close()
+    settings = make_config_window()
+    choose(settings.source_combo, "Microphone")
+    plug_in(*added, "Line In", "Microphone", "Headset")
+    settings.refresh_sources()
+    assert settings.source_combo.currentText() == "Microphone"
+
+
+def test_ui_025_linux_source_is_kept_by_its_identifier(make_config_window, connect_sources):
+    # The same description everywhere, so the new source takes over the chosen one's display name.
+    first, second, added = [(f"alsa_input.usb-{n}.mono", "USB Audio Device") for n in (1, 2, 3)]
+    connect_sources("LINUX", first, second)
+    settings = make_config_window()
+    settings.source_combo.setCurrentIndex(settings.source_combo.findData(second[0]))
+    connect_sources("LINUX", added, first, second)
+    settings.refresh_sources()
+    assert settings.source_combo.currentData() == second[0]
+
+
+def test_ui_025_saved_source_then_first_when_the_chosen_one_is_gone(make_config_window, start_sessions, plug_in):
+    plug_in("Line In", "Microphone", "Headset")
+    saved = make_config_window()
+    choose(saved.source_combo, "Headset")
+    saved.launch_mode()
+    saved.session.close()
+    settings = make_config_window()
+    choose(settings.source_combo, "Microphone")
+    plug_in("Line In", "Headset")
+    settings.refresh_sources()
+    assert settings.source_combo.currentText() == "Headset"
+
+    plug_in("Line In", "Microphone", "Headset")
+    settings.refresh_sources()
+    choose(settings.source_combo, "Microphone")
+    plug_in("Webcam", "Line In")  # the saved one is gone too
+    settings.refresh_sources()
+    assert settings.source_combo.currentText() == "Webcam"
+
+
+def test_ui_025_saved_source_is_selected_after_no_devices_found(make_config_window, start_sessions, plug_in):
+    plug_in("Line In", "Headset")
+    saved = make_config_window()
+    choose(saved.source_combo, "Headset")
+    saved.launch_mode()
+    saved.session.close()
+    plug_in()
+    settings = make_config_window()
+    assert settings.source_combo.currentText() == "No devices found"
+    plug_in("Line In", "Headset")
+    settings.refresh_sources()
+    assert settings.source_combo.currentText() == "Headset"
+
+
+def test_ui_025_session_after_a_refresh_uses_and_saves_the_chosen_source(make_config_window, start_sessions, plug_in,
+                                                                        platform, monkeypatch):
+    opened = []  # the device each session is about to record
+    monkeypatch.setattr(app.ConfigWindow, "get_device_config", GET_DEVICE_CONFIG)
+    monkeypatch.setattr(app.sd, "check_input_settings", lambda device=None, **kwargs: opened.append(device))
+    plug_in("Line In", "Microphone")
+    settings = make_config_window()
+    choose(settings.source_combo, "Microphone")
+    plug_in("Webcam", "Line In", "Microphone")
+    settings.refresh_sources()
+    settings.launch_mode()
+    # Linux records the default source, the others the device at its new index
+    recorded = app.subprocess.run.default if platform == "LINUX" else opened[-1]
+    settings.session.close()
+    assert recorded == ("alsa_input.Microphone" if platform == "LINUX" else 2)
+    assert make_config_window().source_combo.currentText() == "Microphone"
+
+
 def chosen_keys(dialog):
     return {action: combo.currentText() for action, combo in dialog.combos.items()}
 

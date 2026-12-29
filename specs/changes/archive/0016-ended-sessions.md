@@ -1,6 +1,6 @@
 # 0016 A session that has ended stays ended
 
-Status: proposed
+Status: implemented
 Capabilities: ui-sessions, screen-analysis
 
 ## Why
@@ -43,15 +43,15 @@ For the reviewer:
 
 ## Tasks
 
-- [ ] Tests, failing before the change:
+- [x] Tests, failing before the change:
   - `test_ui_023_...`, in both modes where they apply: session ended before the selector opens; ended with the selector open; capture callback after the end (no `show()`, no analysis); portal answer after the end (file still deleted); queued `show` and `toggle_interactive` actions; session closed before its start timer; `stop()` before `run()` (no input stream opened); old window closed again while a new session runs.
   - `test_scr_007_...`: an ended session's window stays closed after a capture.
-- [ ] Code change in `audio_detector_gui.py`, with one `ended` flag on the session window:
+- [x] Code change in `audio_detector_gui.py`, with one `ended` flag on the session window:
   - `ConfigWindow.session_ended`, which both `closeEvent`s call, sets the flag, closes the selector, and returns early if the window is not `self.session`.
   - `start_detection`, `_launch_selector_test`, `_launch_selector_overlay`, both `on_captured` callbacks (after they log `message`) and `_dispatch_action` check the flag.
   - `AudioDetectorWorker.run` uses the worker's existing `ended` flag: return before opening the stream, and end the capture loop on it.
-- [ ] Deltas merged into `specs/capabilities/`
-- [ ] This file moved to `specs/changes/archive/`
+- [x] Deltas merged into `specs/capabilities/`
+- [x] This file moved to `specs/changes/archive/`
 
 ## Verification
 

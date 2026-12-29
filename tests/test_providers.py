@@ -165,18 +165,23 @@ def test_prv_004_ollama_raises_http_errors(monkeypatch):
         list(provider.analyze_image("aGk=", "Describe it."))
 
 
-@pytest.mark.parametrize("last_line, message", [
-    ([b'{"error": "model runner has unexpectedly stopped"}'], "model runner has unexpectedly stopped"),
-    ([], "before the answer was complete"),
+TOKEN_LINE = b'{"message": {"content": "Hi"}, "done": false}'
+ERROR_LINE = b'{"error": "model runner has unexpectedly stopped"}'
+
+
+@pytest.mark.parametrize("lines, message", [
+    ([TOKEN_LINE, ERROR_LINE], "model runner has unexpectedly stopped"),
+    ([TOKEN_LINE], "before the answer was complete"),
+    ([ERROR_LINE], "model runner has unexpectedly stopped"),
 ])
-def test_prv_004_ollama_raises_when_the_answer_is_cut_off(monkeypatch, last_line, message):
-    lines = [b'{"message": {"content": "Hi"}, "done": false}'] + last_line
+def test_prv_004_ollama_raises_when_the_answer_is_cut_off(monkeypatch, lines, message):
     monkeypatch.setattr(ollama_provider.requests, "post", lambda *args, **kwargs: SimpleNamespace(
         raise_for_status=lambda: None, iter_lines=lambda: lines))
     provider = get_provider("ollama")
     for stream in (provider.answer_stream([{"role": "user", "content": "Q"}]),
                    provider.analyze_image("aGk=", "Describe it.")):
-        assert next(stream) == "Hi"
+        if TOKEN_LINE in lines:
+            assert next(stream) == "Hi"
         with pytest.raises(RuntimeError, match=message):
             next(stream)
 

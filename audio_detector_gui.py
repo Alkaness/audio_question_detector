@@ -565,7 +565,7 @@ class AudioDetectorWorker:
         except Exception as e:
             # Finish the answer block, but keep the failed exchange out of history and memory
             self._log_error(f"Answer generation error: {e}")
-            self.signals.answer_done.emit(question, full_answer.strip())
+            self.signals.answer_done.emit(question, "")  # empty means failed: nothing to copy (UI-024)
             return "Sorry, could not generate an answer."
 
         if self.ended:
@@ -2562,7 +2562,8 @@ class OverlayWindow(AnalysisSlots, QWidget):
         self.text_display.add_token(source, token)
 
     def on_answer_done(self, question, answer, source="audio"):
-        self.last_answer = answer
+        if answer:  # a failed answer is empty (UI-024)
+            self.last_answer = answer
         self.text_display.finish_answer(source)
 
     def start_detection(self):

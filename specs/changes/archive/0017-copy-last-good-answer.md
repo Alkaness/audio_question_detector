@@ -1,6 +1,6 @@
 # 0017 The copy hotkey keeps the last good answer
 
-Status: proposed
+Status: implemented
 Capabilities: answer-generation, screen-analysis, ui-sessions
 
 ## Why
@@ -63,10 +63,10 @@ Verify: test
 
 ## Tasks
 
-- [ ] Tests for every delta, named after the requirement ID, failing before the change. UI-024 covers: a good answer followed by an audio failure before the first token, by an audio failure halfway, and by a failed screen analysis before and after its first token; and a failure with no earlier answer
-- [ ] Code change
-- [ ] Deltas merged into `specs/capabilities/`
-- [ ] This file moved to `specs/changes/archive/`
+- [x] Tests for every delta, named after the requirement ID, failing before the change. UI-024 covers: a good answer followed by an audio failure before the first token, by an audio failure halfway, and by a failed screen analysis before and after its first token; and a failure with no earlier answer
+- [x] Code change
+- [x] Deltas merged into `specs/capabilities/`
+- [x] This file moved to `specs/changes/archive/`
 
 ## Verification
 

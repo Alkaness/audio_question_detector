@@ -177,8 +177,8 @@ def test_scr_005_failed_analysis_streams_error_and_finishes(provider, img, error
     )
     assert events[0] == ("start", "[Screenshot Analysis]")
     assert any(kind == "token" and error in rest[0] for kind, *rest in events)
-    assert events[-1][0] == "done" and error in events[-1][2]
-    assert result == events[-1][2]
+    assert events[-1] == ("done", "[Screenshot Analysis]", "")
+    assert error in result
 
 
 # --- 0011: window comes back, black captures, the desktop portal ---------------------------------

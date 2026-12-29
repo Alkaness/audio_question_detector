@@ -1542,3 +1542,54 @@ def test_ui_023_closing_an_ended_window_again_leaves_the_new_session(start_sessi
 def mic_as_default_source(self):
     app.set_default_source("mic")
     return "mic", None, 16000
+
+# --- 0017: the copy action keeps the last good answer --------------------------------------------
+
+def failed_audio_answer(overlay, tokens):
+    """A real worker whose provider fails after `tokens`; its signals go to the overlay's slots."""
+    worker = make_worker(answer_provider=FakeProvider(tokens=tokens, error=RuntimeError("boom")))
+    worker.answer_question("What is Kafka?")
+    for name, *args in worker.signals.events:
+        if name.startswith("answer_"):
+            getattr(overlay, f"on_{name}")(*args)
+
+
+def failed_analysis(overlay, tokens):
+    provider = FakeProvider(tokens=tokens, error=RuntimeError("boom"))
+    assert app._start_screen_analysis(overlay, provider, Image.new("RGB", (40, 30), "white"))
+    ScreenAnalysis._deliver(lambda: not overlay.analysis_thread.isRunning())
+
+
+FAILURES = pytest.mark.parametrize("fail, tokens", [
+    (failed_audio_answer, []),
+    (failed_audio_answer, ["Cut "]),
+    (failed_analysis, []),
+    (failed_analysis, ["Cut "]),
+], ids=["audio before first token", "audio halfway", "analysis before first token", "analysis after first token"])
+
+
+@pytest.mark.parametrize("last_good", [AudioAnswer, ScreenAnalysis], ids=["audio", "analysis"])
+@FAILURES
+def test_ui_024_failure_does_not_replace_the_last_good_answer(make_overlay, last_good, fail, tokens):
+    overlay = make_overlay()
+    overlay.show()
+    show_answer(overlay, AudioAnswer, "First answer.")
+    show_answer(overlay, last_good, "Latest good answer.")
+    fail(overlay, tokens)
+    assert "".join(tokens).strip() in overlay.text_display.toPlainText()  # the cut text stays on screen
+    QApplication.clipboard().setText("untouched")
+    overlay._copy_to_clipboard()
+    assert QApplication.clipboard().text() == "Latest good answer."
+    assert "Answer copied to clipboard" in overlay.text_display.toPlainText()
+
+
+@FAILURES
+def test_ui_024_only_failures_leave_the_clipboard_unchanged(make_overlay, fail, tokens):
+    overlay = make_overlay()
+    overlay.show()
+    fail(overlay, tokens)
+    QApplication.clipboard().setText("untouched")
+    overlay._copy_to_clipboard()
+    assert QApplication.clipboard().text() == "untouched"
+    assert "No answer to copy yet" in overlay.text_display.toPlainText()
+    assert "Answer copied to clipboard" not in overlay.text_display.toPlainText()

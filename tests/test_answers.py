@@ -95,7 +95,8 @@ def test_ans_005_failed_answer_finishes_and_is_not_kept():
     worker.answer_question("What is Kafka?")
     worker.answer_question("What is Kafka?")
     events = worker.signals.events
-    assert ("answer_done", "What is Kafka?", "Part") in events
+    assert ("answer_token", "Part") in events  # streamed before the failure, so it stays on screen
+    assert worker.signals.of("answer_done") == [("What is Kafka?", "")] * 2
     errors = [args for args in worker.signals.of("log") if args[1] == "error"]
     assert errors == [("Answer generation error: Error code: 503 - Service Unavailable", "error")]
     assert worker.conversation_history == []

@@ -180,10 +180,11 @@ def analyze_screenshot(provider, img, language="English", mode="coding",
         topic: Optional topic context.
         callback_start: Called with (prompt_text) when analysis begins.
         callback_token: Called with (token) for each streamed token.
-        callback_done: Called with (prompt_text, full_answer) when complete.
+        callback_done: Called with (prompt_text, full_answer) when complete;
+            full_answer is empty if the analysis failed.
 
     Every path calls callback_start and ends with callback_done. Errors are
-    streamed as tokens and become the answer, so callers always see them.
+    streamed as tokens and returned, so callers always see them.
 
     Returns:
         Full analysis text, or error message.
@@ -193,6 +194,7 @@ def analyze_screenshot(provider, img, language="English", mode="coding",
         callback_start(prompt_text)
 
     full_answer = ""
+    failed = False
     try:
         if not provider:
             raise RuntimeError("No vision provider configured.")
@@ -227,7 +229,8 @@ def analyze_screenshot(provider, img, language="English", mode="coding",
             end = f"\n{fences[-1]}\n" if len(fences) % 2 else "\n"  # an open code block would swallow the error
             callback_token(f"{end}{error_msg}" if full_answer else error_msg)
         full_answer = error_msg
+        failed = True
 
     if callback_done:
-        callback_done(prompt_text, full_answer.strip())
+        callback_done(prompt_text, "" if failed else full_answer.strip())
     return full_answer.strip()

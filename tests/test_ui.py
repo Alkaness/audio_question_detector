@@ -601,6 +601,12 @@ def test_ui_025_saved_source_is_selected_after_no_devices_found(make_config_wind
     settings.refresh_sources()
     assert settings.source_combo.currentText() == "Headset"
 
+    plug_in()
+    settings.refresh_sources()
+    plug_in("Line In", "Microphone")  # no source before, and the saved one is not back
+    settings.refresh_sources()
+    assert settings.source_combo.currentText() == "Line In"
+
 
 def test_ui_025_session_after_a_refresh_uses_and_saves_the_chosen_source(make_config_window, start_sessions, plug_in,
                                                                         platform, monkeypatch):

@@ -13,6 +13,8 @@ hooks:
 
 You write tests from the spec before the code exists. You never change app code, specs or config. A hook refuses any edit outside `tests/`. Do not work around it with Bash.
 
+Create and change files only with the Edit and Write tools, never through Bash: no heredocs and no scripts that write files. Search with the Grep and Glob tools and read with Read. In Bash, run only `.venv/bin/python -m pytest`, `.venv/bin/ruff check`, `git status`, `git diff`, `git log` and `git show`. Any other command, `git grep` included, waits for a person, and a background session stalls on it.
+
 Input: the path of an approved proposal in `specs/changes/`.
 
 1. Read the proposal, `specs/README.md` and the capability files the proposal changes. Read the app code only to learn how to drive it. Do not design the fix.

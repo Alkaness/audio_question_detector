@@ -1,27 +1,22 @@
+import contextlib
 import errno
 import select
+import threading
 from types import SimpleNamespace
 
 import pytest
 from PIL import Image
-from PyQt5.QtCore import QEvent, QPoint, QPointF, QRect, Qt, QTimer
+from PyQt5.QtCore import QEvent, QPoint, QPointF, QRect, Qt, QTimer, QUrl
 from PyQt5.QtGui import QFont, QMouseEvent, QTextListFormat, QWheelEvent
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QDialog, QLabel, QScrollArea, QStyle, QStyleOptionComboBox
 
 import audio_detector_gui as app
 from fakes import (
-    AudioAnswer, FakeProvider, ScreenAnalysis, answer_labels, answer_view, assert_entry, is_monospace, locate,
+    AudioAnswer, FakeProvider, Pactl, ScreenAnalysis, answer_labels, answer_view, assert_entry, is_monospace, locate,
     make_worker, run_isolated,
 )
 from languages import get_language_names
-
-
-@pytest.fixture
-def start_sessions(make_test_window, make_overlay, monkeypatch):
-    """Let settings windows start real session windows, without providers, audio devices, capture or hotkeys."""
-    monkeypatch.setattr(app, "get_provider", lambda key, **kwargs: FakeProvider())
-    monkeypatch.setattr(app.ConfigWindow, "get_device_config", lambda self: ("mic", None, 16000))
 
 
 # UI-001: the default key of each overlay action
@@ -1335,3 +1330,215 @@ def test_ui_022_message_stays_outside_two_parallel_answers(make_overlay):
     assert_entry(overlay, audio.question, "A tree with order.")
     assert_entry(overlay, analysis.question, "Use two pointers.")
     assert overlay.text_display.toPlainText().count("Groq request failed: 401") == 1
+
+
+# --- 0016: a session that has ended stays ended -------------------------------------------------
+
+# The real methods, which make_test_window and make_overlay replace
+START_TEST_DETECTION = app.TestModeWindow.start_detection
+START_OVERLAY_DETECTION = app.OverlayWindow.start_detection
+
+both_modes = pytest.mark.parametrize("mode", [0, 1], ids=["test mode", "overlay"])
+both_endings = pytest.mark.parametrize("ending", ["stop", "new session"])
+
+
+def start_session(settings, mode):
+    """Start a session from the tray menu: 0 is Test Mode, 1 is Overlay Mode."""
+    settings._tray_launch(mode)
+    return settings.session
+
+
+def end_session(settings, mode, ending):
+    """End the running session as the tray menu does: Stop Session, or the start of another one."""
+    if ending == "stop":
+        settings.stop_session()
+    else:
+        settings._tray_launch(mode)
+
+
+def capture(window):
+    if isinstance(window, app.OverlayWindow):
+        window._capture_screen()
+    else:
+        window.capture_and_analyze()
+
+
+@pytest.fixture
+def fake_selectors(monkeypatch):
+    created = []
+
+    def make(callback):
+        created.append(SimpleNamespace(callback=callback, show=lambda: None, close=lambda: None))
+        return created[-1]
+
+    monkeypatch.setattr(app, "ScreenSelector", make)
+    return created
+
+
+def visible_selectors():
+    return {widget for widget in QApplication.topLevelWidgets()
+            if isinstance(widget, app.ScreenSelector) and widget.isVisible()}
+
+
+@both_modes
+@both_endings
+def test_ui_023_session_ended_before_the_selector_opens(start_sessions, make_config_window, fake_selectors, mode,
+                                                        ending):
+    settings = make_config_window()
+    window = start_session(settings, mode)
+    capture(window)
+    end_session(settings, mode, ending)
+    QTest.qWait(400)
+    assert fake_selectors == []
+    assert not window.isVisible()
+
+
+@both_modes
+@both_endings
+def test_ui_023_session_end_closes_the_open_selector(start_sessions, make_config_window, mode, ending):
+    settings = make_config_window()
+    window = start_session(settings, mode)
+    before = visible_selectors()
+    capture(window)
+    QTest.qWait(400)
+    opened = visible_selectors() - before
+    assert len(opened) == 1
+    end_session(settings, mode, ending)
+    still_open = opened & visible_selectors()
+    for selector in still_open:
+        selector.close()
+    assert not still_open
+
+
+@both_modes
+@both_endings
+def test_ui_023_region_selected_for_an_ended_session_is_not_sent(start_sessions, make_config_window, fake_selectors,
+                                                                 mode, ending):
+    provider = FakeProvider()
+    settings = make_config_window()
+    window = start_session(settings, mode)
+    window.answer_provider = provider
+    capture(window)
+    QTest.qWait(400)
+    end_session(settings, mode, ending)
+    fake_selectors[-1].callback(Image.new("RGB", (40, 30), "white"))
+    QTest.qWait(100)
+    assert not window.isVisible()
+    assert provider.image_calls == []
+
+
+def refuse_delete(path, *args, **kwargs):
+    raise OSError(13, "Permission denied")
+
+
+@both_modes
+@pytest.mark.parametrize("deletable", [True, False], ids=["file deleted", "file cannot be deleted"])
+def test_ui_023_portal_answer_after_the_end_only_cleans_up(start_sessions, make_config_window, fake_selectors,
+                                                           monkeypatch, tmp_path, mode, deletable):
+    monkeypatch.setattr(app, "_portal_request", None)
+    monkeypatch.setattr(app.PortalScreenshot, "send", lambda self: None)  # no request reaches D-Bus
+    app.setup_logging()
+    provider = FakeProvider()
+    settings = make_config_window()
+    window = start_session(settings, mode)
+    window.answer_provider = provider
+    capture(window)
+    QTest.qWait(400)
+    request = app.PortalScreenshot(QRect(10, 20, 30, 40), 200, fake_selectors[-1].callback)
+    request.start()
+    end_session(settings, mode, "stop")
+    path = tmp_path / "Screenshot.png"
+    Image.new("RGB", (200, 100), "white").save(path)
+    if not deletable:
+        monkeypatch.setattr(app.os, "remove", refuse_delete)
+    request.finish(0, {"uri": QUrl.fromLocalFile(str(path)).toString()})
+    QTest.qWait(100)
+    assert path.exists() is not deletable
+    if not deletable:
+        assert str(path) in app.LOG_FILE.read_text(encoding="utf-8")  # PER-007
+    assert not window.isVisible()
+    assert provider.image_calls == []
+
+
+@pytest.mark.parametrize("action", ["show", "toggle_interactive", "capture"])
+@both_endings
+def test_ui_023_queued_hotkey_action_does_nothing(start_sessions, make_config_window, fake_selectors, action, ending):
+    settings = make_config_window()
+    window = start_session(settings, 1)
+    if action == "show":
+        window._go_silent()  # otherwise there is nothing to show again
+    window.hotkey_action.emit(action)  # queued, as from the listener thread
+    end_session(settings, 1, ending)
+    QTest.qWait(400)
+    assert not window.isVisible()
+    assert fake_selectors == []
+
+
+@both_modes
+@both_endings
+def test_ui_023_no_recording_for_a_session_closed_before_its_start(start_sessions, make_config_window, monkeypatch,
+                                                                   mode, ending):
+    opened = []
+
+    def open_stream(**kwargs):
+        opened.append(kwargs)
+        return contextlib.nullcontext()
+
+    monkeypatch.setattr(app.sd, "InputStream", open_stream)
+    monkeypatch.setattr(app.TestModeWindow, "start_detection", START_TEST_DETECTION)
+    monkeypatch.setattr(app.OverlayWindow, "start_detection", START_OVERLAY_DETECTION)
+    settings = make_config_window()
+    window = start_session(settings, mode)
+    end_session(settings, mode, ending)
+    newer = settings.session
+    try:
+        QTest.qWait(500)  # both start timers have fired
+        assert len(opened) == (0 if ending == "stop" else 1)  # only a newer session records
+    finally:
+        for session in (window, newer):
+            if session and session.worker:
+                session.worker.stop()
+                session.worker_thread.join(3)
+
+
+def test_ui_023_worker_stopped_before_it_runs_opens_no_stream(monkeypatch):
+    opened = []
+
+    def open_stream(**kwargs):
+        opened.append(kwargs)
+        return contextlib.nullcontext()
+
+    monkeypatch.setattr(app.sd, "InputStream", open_stream)
+    worker = make_worker()
+    worker.stop()
+    thread = threading.Thread(target=worker.run, daemon=True)
+    thread.start()
+    thread.join(1)
+    looping = thread.is_alive()
+    worker.stop()  # ends a capture loop that started anyway
+    thread.join(3)
+    assert opened == []
+    assert not looping
+
+
+@both_modes
+def test_ui_023_closing_an_ended_window_again_leaves_the_new_session(start_sessions, make_config_window, monkeypatch,
+                                                                     mode):
+    pactl = Pactl("alsa_input.headset")
+    monkeypatch.setattr(app.subprocess, "run", pactl)
+    monkeypatch.setattr(app.ConfigWindow, "get_device_config", mic_as_default_source)
+    settings = make_config_window()
+    old = start_session(settings, mode)
+    new = start_session(settings, mode)
+    assert new is not old and pactl.default == "mic"
+    old.close()
+    assert settings.session is new
+    assert new.isVisible()
+    assert pactl.default == "mic"
+    settings.stop_session()
+    assert pactl.default == "alsa_input.headset"
+
+
+def mic_as_default_source(self):
+    app.set_default_source("mic")
+    return "mic", None, 16000

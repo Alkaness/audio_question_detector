@@ -400,6 +400,9 @@ def _start_screen_analysis(window, provider, img):
 class AnalysisSlots:
     """Slots for a screen analysis, so a window can tell its tokens from an audio answer's (SCR-006)."""
 
+    ended = False  # set by ConfigWindow.session_ended (UI-023)
+    selector = None  # the last region selector this window opened
+
     def on_analysis_start(self, question):
         self.on_answer_start(question, "screen")
 
@@ -681,6 +684,8 @@ class AudioDetectorWorker:
                 self.answer_question(question, earlier)
 
     def run(self):
+        if self.ended:  # stopped before this thread got going (UI-023)
+            return
         self.is_running = True
         self.answer_thread = threading.Thread(target=self._answer_loop, daemon=True)
         self.answer_thread.start()
@@ -699,7 +704,8 @@ class AudioDetectorWorker:
                 buffer_chunks = []
                 buffer_len = 0
 
-                while self.is_running:
+                # `ended` too: a stop() between the check above and `is_running = True` is overwritten
+                while self.is_running and not self.ended:
                     try:
                         audio_data = self.audio_queue.get(timeout=1.0)
                         flat = audio_data.flatten()
@@ -1869,6 +1875,11 @@ class ConfigWindow(QWidget):
 
     def session_ended(self, window):
         """Called from a session window's closeEvent."""
+        window.ended = True  # whatever it still has pending checks this (UI-023)
+        if window.selector:
+            window.selector.close()
+        if window is not self.session:
+            return  # closed again: a newer session and its audio source stay as they are
         # Keep a reference: dropping a window's last one inside its own closeEvent can crash PyQt
         self._ended_session = window
         self.session = None
@@ -2147,11 +2158,17 @@ class TestModeWindow(AnalysisSlots, QMainWindow):
         QTimer.singleShot(300, lambda: self._launch_selector_test(provider))
 
     def _launch_selector_test(self, provider):
+        if self.ended:
+            return
+
         def on_captured(img, message=None):
-            self.show()
-            self.raise_()
+            if not self.ended:
+                self.show()
+                self.raise_()
             if message:
                 self.log_message(message, "error")
+            if self.ended:  # UI-023: no window, no analysis
+                return
             if img is None:
                 if not message:
                     self.log_message("Screen capture cancelled.", "warning")
@@ -2176,6 +2193,8 @@ class TestModeWindow(AnalysisSlots, QMainWindow):
             self.status_label.setStyleSheet("color: #8E8E93; font-size: 14px; font-weight: bold;")
 
     def start_detection(self):
+        if self.ended:  # closed before the start timer fired (UI-023)
+            return
         signals = WorkerSignals()
         signals.log.connect(self.log_message, Qt.QueuedConnection)
         signals.answer_start.connect(self.on_answer_start, Qt.QueuedConnection)
@@ -2368,6 +2387,8 @@ class OverlayWindow(AnalysisSlots, QWidget):
         return self.hotkey_manager.start()
 
     def _dispatch_action(self, action):
+        if self.ended:  # queued before the listener stopped (UI-023)
+            return
         if action == 'hide':
             self._go_silent()
         elif action == 'show':
@@ -2484,12 +2505,18 @@ class OverlayWindow(AnalysisSlots, QWidget):
             self._launch_selector_overlay(provider)
 
     def _launch_selector_overlay(self, provider):
+        if self.ended:
+            return
+
         def on_captured(img, message=None):
-            if not self.is_silent:  # the hide hotkey during the capture keeps the overlay hidden (SCR-007)
+            # the hide hotkey during the capture keeps the overlay hidden (SCR-007)
+            if not (self.ended or self.is_silent):
                 self.show()
                 self.raise_()
             if message:
                 self.log_message(message, "error")
+            if self.ended:  # UI-023: no window, no analysis
+                return
             if img is None:
                 return
 
@@ -2539,6 +2566,8 @@ class OverlayWindow(AnalysisSlots, QWidget):
         self.text_display.finish_answer(source)
 
     def start_detection(self):
+        if self.ended:  # closed before the start timer fired (UI-023)
+            return
         signals = WorkerSignals()
         signals.log.connect(self.log_message, Qt.QueuedConnection)
         signals.answer_start.connect(self.on_answer_start, Qt.QueuedConnection)

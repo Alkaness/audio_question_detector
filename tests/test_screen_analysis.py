@@ -27,6 +27,9 @@ class FakeSelector:
     def show(self):
         self.shown = True
 
+    def close(self):
+        self.shown = False
+
 
 @pytest.fixture
 def selectors(monkeypatch):
@@ -324,6 +327,21 @@ def test_scr_007_test_mode_comes_back_after_cancel(make_test_window, selectors):
     assert not window.isVisible()
     selectors[-1].callback(None)
     assert window.isVisible()
+
+
+@pytest.mark.parametrize("img", [WHITE, None], ids=["select", "cancel"])
+@pytest.mark.parametrize("mode", [0, 1], ids=["test mode", "overlay"])
+def test_scr_007_window_of_an_ended_session_stays_closed(start_sessions, make_config_window, selectors, mode, img):
+    settings = make_config_window()
+    settings._tray_launch(mode)
+    window = settings.session
+    start_capture(window)
+    settings.stop_session()
+    selectors[-1].callback(img)
+    visible = window.isVisible()
+    if getattr(window, "analysis_thread", None) is not None:
+        finish_analysis(window)
+    assert not visible
 
 
 def test_scr_008_black_capture_warns_and_starts_no_analysis(make_window, selectors):

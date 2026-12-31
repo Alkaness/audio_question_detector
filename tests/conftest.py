@@ -123,6 +123,13 @@ def make_test_window(monkeypatch):
 
 
 @pytest.fixture
+def start_sessions(make_test_window, make_overlay, monkeypatch):
+    """Let settings windows start real session windows, without providers, audio devices, capture or hotkeys."""
+    monkeypatch.setattr(app, "get_provider", lambda key, **kwargs: FakeProvider())
+    monkeypatch.setattr(app.ConfigWindow, "get_device_config", lambda self: ("mic", None, 16000))
+
+
+@pytest.fixture
 def make_overlay(monkeypatch):
     """Build OverlayWindows without audio capture, hotkey threads, stealth calls or process renaming."""
     monkeypatch.setattr(app, "SETPROCTITLE_AVAILABLE", False)

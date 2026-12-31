@@ -30,7 +30,7 @@ WHILE an answer streams in a window, IF a screen analysis starts streaming in th
 Verify: test
 
 ### SCR-007 Window comes back after a capture
-WHEN a screen capture ends, because the user selected a region, cancelled, or started another capture during the selection, THE window that started it SHALL show again. IF the user hid the overlay with the hide hotkey before or during the capture, THEN THE overlay SHALL stay hidden.
+WHEN a screen capture ends, because the user selected a region, cancelled, or started another capture during the selection, THE window that started it SHALL show again. IF the user hid the overlay with the hide hotkey before or during the capture, THEN THE overlay SHALL stay hidden. IF the window's session has ended, THEN THE window SHALL stay closed (UI-023).
 Verify: test
 
 ### SCR-008 Black screenshots are not analyzed

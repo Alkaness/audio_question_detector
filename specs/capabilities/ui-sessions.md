@@ -94,3 +94,8 @@ Verify: test
 ### UI-022 Messages stay outside a streaming answer
 WHILE an answer or a screen analysis streams in the overlay, WHEN the overlay shows an error or a notice, THE overlay SHALL show it outside that answer, and the answer SHALL continue under its own question without the message in its text.
 Verify: test
+
+### UI-023 An ended session stays ended
+WHEN a session ends, THE app SHALL close its open region selector. From then on, THE app SHALL NOT show the ended session's window or a selector for it, SHALL NOT start recording for it and SHALL NOT send a screenshot taken for it to a provider, and closing its window again SHALL NOT change a newer session or the default audio source. This also holds for a capture, a portal screenshot request, a hotkey action or a recording start that was pending when the session ended.
+Known limits: a screen analysis that was already running when the session ended is not stopped. A region selected within 100 ms before the end may still be captured; the picture is not sent.
+Verify: test

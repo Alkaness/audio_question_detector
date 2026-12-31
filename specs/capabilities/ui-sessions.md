@@ -71,7 +71,8 @@ THE overlay SHALL keep only the latest 50 answers, counting audio answers and sc
 Verify: test
 
 ### UI-017 Saved source is selected exactly
-WHEN the settings window opens, it SHALL select the saved audio source by an identifier that does not change when other devices are added or removed: the PulseAudio source name on Linux, and the device and host API names elsewhere. IF the saved source is no longer present, THEN it SHALL select the first source.
+WHEN the settings window opens, it SHALL select the saved audio source by an identifier that does not change when devices with other names are added or removed: the PulseAudio source name on Linux, the device and host API names on macOS, and on Windows the device and host API names plus, from the second device with the same names on, its position among them. IF the saved source is no longer present, THEN it SHALL select the first source.
+Known limits: on Windows, the choice between devices with the same name is right only while all of them stay connected and Windows lists them in the same order. On macOS, the first of several devices with the same name and host API is selected.
 Verify: test
 
 ### UI-018 Test Mode on small screens

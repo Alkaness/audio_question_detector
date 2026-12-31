@@ -35,8 +35,9 @@ Known gap: if the process is killed, for example with SIGKILL, the default sourc
 Verify: test
 
 ### CAP-008 Each Windows device once
-WHERE the app runs on Windows, THE source list SHALL show each input device once. It SHALL use the device's WASAPI entry where one exists, and the first entry otherwise. Two entries are the same device when their names are equal, or when the MME name has 31 characters, the length at which MME cuts names, and the other name starts with it.
-Known limit: a device whose WDM-KS name differs appears again under that name.
+WHERE the app runs on Windows, THE source list SHALL show each input device once, and SHALL add a number when two devices have the same name. Entries of different host APIs belong to the same device when their names are equal, or when the MME name has 31 characters, the length at which MME cuts names, and the other name starts with it. WASAPI entries with equal names are different devices. For each name, the list SHALL use all WASAPI entries where any exist, and otherwise only the first entry.
+Example: two headsets named `Headset (USB Audio)`, each under MME and WASAPI, appear as `Headset (USB Audio)` and `Headset (USB Audio) (2)`, both with their WASAPI entry. Without WASAPI entries, only the first `Headset (USB Audio)` appears.
+Known limits: a device whose WDM-KS name differs appears again under that name. If WASAPI has fewer entries with a name than another host API, only the WASAPI entries appear. Devices with the same name and no WASAPI entry appear as one.
 Verify: test
 
 ### CAP-009 Distinct Linux source names

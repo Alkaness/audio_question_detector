@@ -236,6 +236,43 @@ def test_cap_008_devices_with_the_same_first_31_characters_both_stay(connect_sou
     assert sorted(listed(), key=lambda source: source[1]) == [(first, 2), (second, 3)]
 
 
+def test_cap_008_two_devices_with_the_same_name_are_numbered(connect_sources):
+    name = "Headset (USB Audio)"
+    connect_sources("WINDOWS", *[(name, api, 1) for api in (MME, DIRECTSOUND, WASAPI, WDM_KS) for _ in range(2)])
+    assert listed() == [(name, 4), (f"{name} (2)", 5)]  # the WASAPI entries
+
+
+def test_cap_008_two_devices_with_the_same_name_cut_by_mme_are_numbered(connect_sources):
+    name = "Microphone (Yeti Stereo Microphone)"
+    connect_sources("WINDOWS", *[(name[:MME_NAME_LENGTH] if api == MME else name, api, 1)
+                                 for api in (MME, DIRECTSOUND, WASAPI, WDM_KS) for _ in range(2)])
+    assert listed() == [(name, 4), (f"{name} (2)", 5)]
+
+
+def test_cap_008_two_devices_with_the_same_name_without_wasapi(connect_sources):
+    connect_sources("WINDOWS", *[("Webcam", api, 1) for api in (MME, DIRECTSOUND, WDM_KS) for _ in range(2)])
+    assert listed() == [("Webcam", 0)]  # equal names outside WASAPI can be one device
+
+
+def test_cap_008_two_loopback_devices_with_the_same_name_stay_in_device_order(connect_sources):
+    connect_sources("WINDOWS", ("Line In", WASAPI, 1), ("Loopback", WASAPI, 2), ("Loopback", WASAPI, 2))
+    assert listed() == [("System Audio (Loopback)", 1), ("System Audio (Loopback) (2)", 2), ("Line In", 0)]
+
+
+@pytest.mark.parametrize("names", [("Headset", "Headset", "Headset (2)"), ("Headset (2)", "Headset", "Headset")],
+                         ids=["last", "first"])
+def test_cap_008_number_differs_from_a_real_name_that_ends_in_one(connect_sources, names):
+    connect_sources("WINDOWS", *[(name, WASAPI, 1) for name in names])
+    sources = listed()
+    assert sorted(device for _, device in sources) == [0, 1, 2]
+    assert len({name for name, _ in sources}) == 3
+
+
+def test_cap_008_wasapi_decides_how_many_entries_a_name_gets(connect_sources):
+    connect_sources("WINDOWS", ("Headset", MME, 1), ("Headset", MME, 1), ("Headset", WASAPI, 1))
+    assert listed() == [("Headset", 2)]
+
+
 def test_cap_008_macos_list_keeps_every_input(connect_sources):
     connect_sources("MACOS", ("USB Microphone", "Core Audio", 1), ("Speakers", "Core Audio", 0),
                     ("USB Microphone", "Core Audio", 1), ("Loopback Audio", "Core Audio", 2))

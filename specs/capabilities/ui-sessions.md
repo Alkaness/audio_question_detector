@@ -99,3 +99,7 @@ Verify: test
 WHEN a session ends, THE app SHALL close its open region selector. From then on, THE app SHALL NOT show the ended session's window or a selector for it, SHALL NOT start recording for it and SHALL NOT send a screenshot taken for it to a provider, and closing its window again SHALL NOT change a newer session or the default audio source. This also holds for a capture, a portal screenshot request, a hotkey action or a recording start that was pending when the session ended.
 Known limits: a screen analysis that was already running when the session ended is not stopped. A region selected within 100 ms before the end may still be captured; the picture is not sent.
 Verify: test
+
+### UI-024 Copy keeps the last good answer
+WHEN the user runs the copy action, THE overlay SHALL copy the most recently finished audio answer or screen analysis that did not fail. A failed one SHALL NOT replace it. IF none has finished without a failure, THEN THE overlay SHALL leave the clipboard unchanged and SHALL show that there is no answer to copy yet.
+Verify: test

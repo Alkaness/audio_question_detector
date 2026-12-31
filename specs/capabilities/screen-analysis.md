@@ -22,7 +22,7 @@ IF a capture completes while an earlier analysis of the same window is still run
 Verify: test
 
 ### SCR-005 Failed analyses still finish
-WHEN a screen analysis cannot run or fails (the provider has no vision support, the image cannot be encoded, the provider raises, or the model returns no text), THE app SHALL stream the error text as the analysis answer and SHALL finish the analysis, so that the window leaves its processing state.
+WHEN a screen analysis cannot run or fails (the provider has no vision support, the image cannot be encoded, the provider raises, or the model returns no text), THE app SHALL stream the error text as the analysis answer and SHALL finish the analysis with an empty text, so that the window leaves its processing state.
 Verify: test
 
 ### SCR-006 Parallel answers stay apart

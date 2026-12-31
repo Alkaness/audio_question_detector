@@ -22,7 +22,7 @@ THE worker SHALL send the last 10 successfully answered question and answer pair
 Verify: test
 
 ### ANS-005 Failed answers
-IF the answer provider fails, THEN THE worker SHALL log the error as in CAP-004, SHALL emit `answer_done` with the text streamed so far, and SHALL NOT save the question to the history file or to the conversation memory.
+IF the answer provider fails, THEN THE worker SHALL log the error as in CAP-004, SHALL emit `answer_done` with the question and an empty text, and SHALL NOT save the question to the history file or to the conversation memory. The text streamed before the failure SHALL stay on screen.
 Verify: test
 
 ### ANS-006 Interview type in the prompt

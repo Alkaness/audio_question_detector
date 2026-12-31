@@ -3,7 +3,13 @@ import os
 import subprocess
 import sys
 import textwrap
+import threading
+import time
 from pathlib import Path
+
+from PIL import Image
+from PyQt5.QtGui import QFont, QTextDocument
+from PyQt5.QtTest import QTest
 
 import audio_detector_gui as app
 
@@ -93,6 +99,122 @@ def answer_waiting(worker):
     """Answer every question the worker has queued, in order, on this thread instead of the answer thread."""
     while not worker.questions.empty():
         worker.answer_question(*worker.questions.get_nowait())
+
+
+class AudioAnswer:
+    """An answer streamed into `window` as the audio worker does it, one token per step().
+
+    Leaving the `with` block streams the remaining tokens and finishes the answer.
+    """
+
+    def __init__(self, window, tokens, question="What is a heap?"):
+        self.window = window
+        self.question = question
+        self.answer = "".join(tokens)
+        self._tokens = list(tokens)
+        self._finished = False
+
+    def __enter__(self):
+        self.window.on_answer_start(self.question)
+        return self
+
+    def __exit__(self, *exc_info):
+        self.finish()
+
+    def step(self):
+        self.window.on_answer_token(self._tokens.pop(0))
+
+    def finish(self):
+        if not self._finished:
+            self._finished = True
+            while self._tokens:
+                self.step()
+            self.window.on_answer_done(self.question, self.answer)
+
+
+class SteppedProvider(FakeProvider):
+    """Vision provider that waits for one `go` permit before each token and before it ends."""
+
+    def __init__(self, tokens, error=None):
+        super().__init__(tokens=tokens, error=error)
+        self.go = threading.Semaphore(0)
+        self.waits = 0  # at wait N, the first N - 1 tokens were emitted
+
+    def analyze_image(self, image_base64, system_prompt, model=None, **kwargs):
+        for token in super().analyze_image(image_base64, system_prompt):
+            self._wait()
+            yield token
+        self._wait()
+
+    def _wait(self):
+        self.waits += 1
+        self.go.acquire(timeout=20)
+
+
+class ScreenAnalysis:
+    """A real screen analysis streamed into `window`, with the same interface as AudioAnswer."""
+
+    question = "[Screenshot Analysis]"
+
+    def __init__(self, window, tokens, error=None):
+        self.window = window
+        self.answer = "".join(tokens)
+        self.provider = SteppedProvider(tokens, error)
+
+    def __enter__(self):
+        assert app._start_screen_analysis(self.window, self.provider, Image.new("RGB", (40, 30), "white"))
+        self._deliver(lambda: self.provider.waits == 1)
+        return self
+
+    def __exit__(self, *exc_info):
+        self.finish()
+
+    def step(self):
+        reached = self.provider.waits + 1
+        self.provider.go.release()
+        self._deliver(lambda: self.provider.waits == reached)
+
+    def finish(self):
+        self.provider.go.release(len(self.provider.tokens) + 1)
+        self._deliver(lambda: not self.window.analysis_thread.isRunning())
+
+    @staticmethod
+    def _deliver(done):
+        """Run the event loop until `done()`, then once more for the signals still in the queue."""
+        deadline = time.monotonic() + 10
+        while not done():
+            assert time.monotonic() < deadline, "the screen analysis is stuck"
+            QTest.qWait(1)
+        QTest.qWait(1)
+
+
+def answer_view(window):
+    """The text widget that shows the answers."""
+    return window.text_display if isinstance(window, app.OverlayWindow) else window.qa_text
+
+
+def answer_labels(window):
+    return ("Q: ", "A: ") if isinstance(window, app.OverlayWindow) else ("TEXT: ", "ANSWER: ")
+
+
+def assert_entry(window, question, answer):
+    """`answer` is shown complete, alone on its lines and right under its question."""
+    q_label, a_label = answer_labels(window)
+    text = f"\n{answer_view(window).toPlainText()}\n"
+    assert f"\n{q_label}{question}\n{a_label}{answer}\n" in text, f"{answer!r} is not whole under {question!r}: {text!r}"
+
+
+def locate(view, text, after=0):
+    """A cursor that selects `text` in the document; its charFormat() is the format of that text."""
+    cursor = view.document().find(text, after, QTextDocument.FindCaseSensitively)
+    assert not cursor.isNull(), f"{text!r} is not shown in {view.toPlainText()!r}"
+    return cursor
+
+
+def is_monospace(cursor):
+    """True if the located text asks for a monospace font. The family it gets differs between machines."""
+    font = cursor.charFormat().font()
+    return font.fixedPitch() or font.styleHint() in (QFont.Monospace, QFont.TypeWriter)
 
 
 def run_isolated(code, timeout=60):

@@ -54,10 +54,26 @@ Verify: test
 WHEN the settings window opens, it SHALL fit within the available area of the primary screen and, if that area is tall enough, show all settings without scrolling. THE settings SHALL scroll when they do not fit.
 Verify: test
 
+### UI-014 Answers rendered from Markdown
+WHEN an answer or a screen analysis finishes, THE Test Mode window and the overlay SHALL show it rendered from Markdown: headings, lists, bold, italics, inline code, and code blocks in a monospace font with their line breaks. HTML in the answer SHALL show as text.
+Verify: test
+
+### UI-015 Font size applies to all answers
+WHEN the user changes the overlay font size, THE overlay SHALL show all answers at the new size, including the earlier ones.
+Verify: test
+
+### UI-016 Bounded overlay buffer
+THE overlay SHALL keep only the latest 50 answers, counting audio answers and screen analyses alike. It SHALL remove each older answer whole, together with its question and the messages shown before the next question.
+Verify: test
+
 ### UI-020 Hidden overlay keeps answers and errors
 WHILE the overlay is hidden with the hide hotkey, THE overlay SHALL keep adding answers, screen analyses and error messages to its answer area. WHEN the user shows it again, it SHALL show everything that arrived while it was hidden, and an answer that is still streaming SHALL continue under its own question.
 Verify: test
 
 ### UI-021 Click-through keeps a hidden overlay hidden
 WHILE the overlay is hidden with the hide hotkey, WHEN the user toggles click-through, THE overlay SHALL switch the mode and SHALL stay hidden.
+Verify: test
+
+### UI-022 Messages stay outside a streaming answer
+WHILE an answer or a screen analysis streams in the overlay, WHEN the overlay shows an error or a notice, THE overlay SHALL show it outside that answer, and the answer SHALL continue under its own question without the message in its text.
 Verify: test

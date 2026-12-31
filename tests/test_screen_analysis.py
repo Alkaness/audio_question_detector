@@ -8,7 +8,9 @@ from PyQt5.QtTest import QTest
 
 import audio_detector_gui as app
 import screen_capture
-from fakes import FakeProvider, run_isolated
+from fakes import (
+    AudioAnswer, FakeProvider, ScreenAnalysis, answer_labels, answer_view, assert_entry, is_monospace, locate, run_isolated,
+)
 
 WHITE = Image.new("RGB", (40, 30), "white")
 BLACK = Image.new("RGB", (40, 30), "black")
@@ -492,3 +494,57 @@ def test_scr_011_file_that_cannot_be_deleted_is_named_in_the_overlay(portal, mon
         finish_analysis(overlay)
     assert path.exists()
     assert str(path) in overlay.text_display.toPlainText()
+
+
+# --- 0007: an audio answer and an analysis that stream at the same time ---------------------------
+
+both_orders = pytest.mark.parametrize("first, second", [(AudioAnswer, ScreenAnalysis), (ScreenAnalysis, AudioAnswer)],
+                                      ids=["audio first", "analysis first"])
+either_ends_first = pytest.mark.parametrize("ends_first", [0, 1], ids=["first ends first", "second ends first"])
+
+
+@both_orders
+@either_ends_first
+def test_scr_006_parallel_answers_stay_apart(make_window, first, second, ends_first):
+    window = make_window()
+    window.show()
+    with first(window, ["One ", "two ", "three."]) as one, second(window, ["Red ", "green ", "blue."]) as two:
+        for stream in (one, two, one, two):
+            stream.step()
+        assert_entry(window, one.question, "One two ")
+        assert_entry(window, two.question, "Red green ")
+        (one, two)[ends_first].finish()
+        (two, one)[ends_first].step()  # the other one still streams
+        assert_entry(window, one.question, "One two three.")
+        assert_entry(window, two.question, "Red green blue.")
+    assert_entry(window, one.question, "One two three.")
+    assert_entry(window, two.question, "Red green blue.")
+    text = answer_view(window).toPlainText()
+    for shown_once in (one.question, two.question, "three.", "blue."):
+        assert text.count(shown_once) == 1
+
+
+@both_orders
+@either_ends_first
+def test_scr_006_parallel_answers_are_rendered_under_their_own_heading(make_window, first, second, ends_first):
+    window = make_window()
+    window.show()
+    view = answer_view(window)
+    with first(window, ["**Bold one**\n\n```\none_a()\n", "one_b()\n", "```\n\n- item one"]) as one, \
+            second(window, ["**Bold two**\n\n```\ntwo_a()\n", "two_b()\n", "```\n\n- item two"]) as two:
+        for stream in (one, two, one, two):
+            stream.step()
+        (one, two)[ends_first].finish()
+    text = view.toPlainText()
+    assert "`" not in text and "*" not in text
+    q_label, _ = answer_labels(window)
+    entries = {entry.split("\n", 1)[0]: f"{entry}\n" for entry in f"\n{text}".split(f"\n{q_label}")[1:]}
+    assert set(entries) == {one.question, two.question}
+    for stream, name in ((one, "one"), (two, "two")):
+        entry = entries[stream.question]
+        assert f"Bold {name}" in entry
+        assert f"\n{name}_a()\n{name}_b()\n" in entry
+        assert f"\nitem {name}\n" in entry
+        assert is_monospace(locate(view, f"{name}_a()"))
+        assert is_monospace(locate(view, f"{name}_b()"))
+        assert locate(view, f"item {name}").currentList() is not None

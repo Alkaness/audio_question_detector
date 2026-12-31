@@ -1,7 +1,7 @@
 # Audio capture and transcription
 
 Captures audio from the selected source, cuts it into chunks at pauses, skips chunks without speech and sends the rest to the transcription provider.
-Code: `AudioDetectorWorker` in `audio_detector_gui.py`; `set_default_source` and `restore_default_source` there switch the Linux default source. `ConfigWindow.get_device_config` picks the sample rate.
+Code: `AudioDetectorWorker` in `audio_detector_gui.py`; `set_default_source` and `restore_default_source` there switch the Linux default source, and `get_audio_sources` lists the sources. `ConfigWindow.get_device_config` picks the sample rate.
 
 ## Requirements
 
@@ -34,6 +34,15 @@ WHERE the app runs on Linux, WHEN a session starts, THE app SHALL remember the c
 Known gap: if the process is killed, for example with SIGKILL, the default source stays changed.
 Verify: test
 
+### CAP-008 Each Windows device once
+WHERE the app runs on Windows, THE source list SHALL show each input device once. It SHALL use the device's WASAPI entry where one exists, and the first entry otherwise. Two entries are the same device when their names are equal, or when the MME name has 31 characters, the length at which MME cuts names, and the other name starts with it.
+Known limit: a device whose WDM-KS name differs appears again under that name.
+Verify: test
+
+### CAP-009 Distinct Linux source names
+WHERE the app runs on Linux, THE source list SHALL name each source by its PulseAudio description, and SHALL add a number when two sources have the same description.
+Verify: test
+
 ### CAP-010 Transcription keeps up while answering
 WHILE an answer is being generated, THE worker SHALL keep cutting, transcribing and emitting new chunks. THE worker SHALL answer questions one at a time, in the order it detected them.
 Verify: test
@@ -49,4 +58,8 @@ Verify: test
 
 ### CAP-013 Whisper hallucinations are dropped
 IF a transcript consists only of a known Whisper hallucination phrase, such as "Thank you for watching!" or "Subtitles by the Amara.org community", ignoring case, punctuation and spaces, THEN THE worker SHALL drop it: it SHALL NOT show it, answer it, send it as the prompt with the next chunk, or send it as earlier speech (ANS-008).
+Verify: test
+
+### CAP-014 Every listed source can be used
+WHEN a session starts, THE app SHALL accept any source in the source list, including the device with `sounddevice` index 0. IF no source is available, THEN THE app SHALL ask the user to select one and SHALL NOT start the session.
 Verify: test

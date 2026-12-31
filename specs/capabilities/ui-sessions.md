@@ -66,6 +66,10 @@ Verify: test
 THE overlay SHALL keep only the latest 50 answers, counting audio answers and screen analyses alike. It SHALL remove each older answer whole, together with its question and the messages shown before the next question.
 Verify: test
 
+### UI-017 Saved source is selected exactly
+WHEN the settings window opens, it SHALL select the saved audio source by an identifier that does not change when other devices are added or removed: the PulseAudio source name on Linux, and the device and host API names elsewhere. IF the saved source is no longer present, THEN it SHALL select the first source.
+Verify: test
+
 ### UI-020 Hidden overlay keeps answers and errors
 WHILE the overlay is hidden with the hide hotkey, THE overlay SHALL keep adding answers, screen analyses and error messages to its answer area. WHEN the user shows it again, it SHALL show everything that arrived while it was hidden, and an answer that is still streaming SHALL continue under its own question.
 Verify: test

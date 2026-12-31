@@ -86,6 +86,67 @@ class FakeConfigWindow:
         self.ended += 1
 
 
+class Pactl:
+    """Stands in for subprocess.run: records pactl commands, tracks the default source and lists `sources`.
+
+    `sources` holds (source name, description) pairs.
+    """
+
+    def __init__(self, default, sources=()):
+        self.default = default
+        self.sources = sources
+        self.calls = []
+
+    def __call__(self, args, **kwargs):
+        self.calls.append(args)
+        stdout = ""
+        if args[1] == "set-default-source":
+            self.default = args[2]
+        elif args[1] == "info":
+            stdout = f"Server Version: 15.0.0\nDefault Source: {self.default}\n"
+        elif args[1:] == ["list", "sources", "short"]:
+            stdout = "".join(f"{number}\t{name}\tPipeWire\ts16le 2ch 48000Hz\tSUSPENDED\n"
+                             for number, (name, _) in enumerate(self.sources, 50))
+        elif args[1:] == ["list", "sources"]:
+            english = (kwargs.get("env") or {}).get("LC_ALL") == "C"
+            stdout = "\n".join(self._long_entry(number, name, description, english)
+                               for number, (name, description) in enumerate(self.sources, 50))
+        return subprocess.CompletedProcess(args, 0, stdout=stdout, stderr="")
+
+    @staticmethod
+    def _long_entry(number, name, description, english):
+        # pactl translates its labels to the user's language unless LC_ALL is C
+        source, state, name_label, description_label, driver, properties = (
+            ("Source", "State", "Name", "Description", "Driver", "Properties") if english else
+            ("Quelle", "Status", "Name", "Beschreibung", "Treiber", "Eigenschaften"))
+        return (f"{source} #{number}\n"
+                f"\t{state}: SUSPENDED\n"
+                f"\t{name_label}: {name}\n"
+                f"\t{description_label}: {description}\n"
+                f"\t{driver}: PipeWire\n"
+                f"\t{properties}:\n"
+                f'\t\tdevice.description = "Card {number}"\n'
+                f'\t\tnode.name = "{name}"\n'
+                f'\t\tmedia.class = "Audio/Source"\n')
+
+
+class SoundDevices:
+    """Stands in for sounddevice's device lists. `devices` holds (name, host API name, input channels) tuples."""
+
+    def __init__(self, devices):
+        api_names = list(dict.fromkeys(api for _, api, _ in devices))
+        self.devices = [{"name": name, "hostapi": api_names.index(api), "max_input_channels": channels,
+                         "default_samplerate": 48000.0} for name, api, channels in devices]
+        self.hostapis = tuple(
+            {"name": api, "devices": [i for i, device in enumerate(devices) if device[1] == api]} for api in api_names)
+
+    def query_devices(self, device=None, kind=None):
+        return self.devices if device is None else self.devices[device]
+
+    def query_hostapis(self, index=None):
+        return self.hostapis if index is None else self.hostapis[index]
+
+
 def make_worker(**kwargs):
     """An AudioDetectorWorker wired to StubSignals and FakeProviders; any of them can be overridden."""
     kwargs.setdefault("signals", StubSignals())

@@ -23,7 +23,9 @@ from PyQt5.QtWidgets import QApplication  # noqa: E402
 
 import audio_detector_gui as app  # noqa: E402
 import context_manager  # noqa: E402
-from fakes import FakeConfigWindow, FakeProvider  # noqa: E402
+from fakes import FakeConfigWindow, FakeProvider, Pactl, SoundDevices  # noqa: E402
+
+GET_AUDIO_SOURCES = app.get_audio_sources  # the real one, which make_config_window replaces
 
 
 def do_nothing(self):
@@ -65,7 +67,7 @@ def isolated_files(tmp_path, monkeypatch):
 @pytest.fixture
 def make_config_window(monkeypatch):
     """Build settings windows without listing audio devices or checking for updates."""
-    monkeypatch.setattr(app, "get_audio_sources", lambda: [("Microphone", "mic")])
+    monkeypatch.setattr(app, "get_audio_sources", lambda: [("Microphone", "mic", "mic")])
     monkeypatch.setattr(app.ConfigWindow, "check_for_updates", do_nothing)
     windows = []
 
@@ -79,6 +81,28 @@ def make_config_window(monkeypatch):
         window.stop_session()
         window._force_quit = True
         window.close()
+
+
+@pytest.fixture
+def connect_sources(monkeypatch):
+    """Run the app's own source listing against fake devices. Call it again to change what is connected.
+
+    On "LINUX" a source is (PulseAudio name, description). On "WINDOWS" and "MACOS" it is
+    (name, host API name, input channels), and its position is its sounddevice index.
+    """
+    def connect(platform, *sources):
+        for name in ("LINUX", "WINDOWS", "MACOS"):
+            monkeypatch.setattr(app, f"IS_{name}", name == platform)
+        monkeypatch.setattr(app, "get_audio_sources", GET_AUDIO_SOURCES)
+        if platform == "LINUX":
+            monkeypatch.setattr(app.shutil, "which", lambda command: f"/usr/bin/{command}")
+            monkeypatch.setattr(app.subprocess, "run", Pactl("alsa_input.default", sources))
+        else:
+            devices = SoundDevices(sources)
+            monkeypatch.setattr(app.sd, "query_devices", devices.query_devices)
+            monkeypatch.setattr(app.sd, "query_hostapis", devices.query_hostapis)
+
+    return connect
 
 
 @pytest.fixture

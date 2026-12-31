@@ -43,7 +43,8 @@ from providers import get_provider, PROVIDER_NAMES, TRANSCRIPTION_PROVIDERS, ANS
 from styles import COLORS, get_stylesheet, apply_theme_palette
 from modern_widgets import (ModernButton, ModernInput, ModernToggle, ModernCard,
                             ModernComboBox, ModernDialog, ModernConfirmDialog)
-from languages import get_language_names, get_whisper_code, looks_like_question, question_cues, SENTENCE_END
+from languages import (count_words, get_language_names, get_whisper_code, looks_like_question, question_cues,
+                       SENTENCE_END)
 from context_manager import (load_context, save_context, parse_resume, write_json_atomic, keep_unreadable,
                              build_context_prompt, get_resume_summary)
 import screen_capture
@@ -255,6 +256,20 @@ DEFAULT_WHISPER_PROMPT = (
 )
 
 
+def _bare(text):
+    """Lower case without punctuation or spaces, so 'А. Синецкая!' equals 'а.синецкая'."""
+    return "".join(ch for ch in text.lower() if ch.isalnum())
+
+
+# What Whisper writes for noise or silence; a transcript that is only one of these is dropped (CAP-013)
+WHISPER_HALLUCINATIONS = {_bare(phrase) for phrase in (
+    "Thank you for watching!", "Thanks for watching!", "Subtitles by the Amara.org community",
+    "Субтитры сделал DimaTorzok", "Субтитры добавил DimaTorzok", "Субтитры создавал DimaTorzok",
+    "Редактор субтитров А.Синецкая", "Редактор субтитров А.Синецкая Корректор А.Егорова",
+    "Продолжение следует...",
+)}
+
+
 
 # ═══════════════════════════════════════════════════════════════
 # Worker (unchanged from previous version)
@@ -349,6 +364,9 @@ class AudioDetectorWorker:
         self.transcription_provider = transcription_provider
         self.answer_provider = answer_provider
         self.audio_queue = queue.Queue()
+        self.questions = queue.Queue()  # (question, earlier speech) waiting for the answer thread (CAP-010)
+        self.answer_thread = None
+        self.ended = False  # set by stop(): the running answer stops too (ANS-009)
         self.last_transcription = ""
         self.conversation_history = []
         self.recent_speech = deque(maxlen=3)  # transcriptions sent with the next question (ANS-008)
@@ -362,7 +380,7 @@ class AudioDetectorWorker:
         # Auto-detect: the speech may be English or the answer language
         detection_languages = ["English", language] if speech_language == "Auto" else [speech_language]
         self.question_cues = question_cues(detection_languages)
-        self._last_error = None
+        self._logged_errors = set()  # shown since the last success; the capture and answer threads both add (CAP-004)
 
         # WebRTC VAD (if available and the sample rate is one it supports)
         self._vad = None
@@ -409,9 +427,11 @@ class AudioDetectorWorker:
                 language=None if self.speech_language == "Auto" else get_whisper_code(self.speech_language),
                 prompt=prompt
             )
+            if _bare(result or "") in WHISPER_HALLUCINATIONS:
+                result = ""
             if result:
                 self.last_transcription = result
-            self._last_error = None
+            self._logged_errors.clear()
             return result
         except Exception as e:
             self._log_error(f"Transcription error: {e}")
@@ -419,15 +439,15 @@ class AudioDetectorWorker:
 
     def _log_error(self, message):
         """Log an error, but not again while it repeats (a bad API key fails every chunk)."""
-        if message != self._last_error:
+        if message not in self._logged_errors:
             self.signals.log.emit(message, "error")
-        self._last_error = message
+            self._logged_errors.add(message)
 
     def correct_transcription(self, raw_text):
         try:
             corrected = self.transcription_provider.correct_text(raw_text)
-            if len(corrected) > len(raw_text) * 1.5 or len(corrected) < len(raw_text) * 0.5:
-                self.signals.log.emit("Correction rejected (change too large)", "warning")
+            if count_words(corrected) != count_words(raw_text):
+                self.signals.log.emit("Correction rejected (word count changed)", "warning")
                 return raw_text
             return corrected
         except Exception as e:
@@ -440,8 +460,8 @@ class AudioDetectorWorker:
         return any(len(s) >= 4 and (s.endswith(("?", "？", "؟")) or looks_like_question(s, self.question_cues))
                    for s in sentences)
 
-    def answer_question(self, question):
-        """Generate answer with streaming tokens."""
+    def answer_question(self, question, earlier=()):
+        """Stream the answer to `question`; `earlier` is the speech before it (ANS-008)."""
         topic_ctx = ""
         if self.topic:
             topic_ctx = f"The conversation topic is: {self.topic}. Focus your answers on this domain. "
@@ -465,7 +485,7 @@ class AudioDetectorWorker:
             messages.append({"role": "user", "content": prev_q})
             messages.append({"role": "assistant", "content": prev_a})
         # Speech before the question, so a question split by a pause keeps its first half
-        earlier = "\n".join(self.recent_speech)
+        earlier = "\n".join(earlier)
         content = f"Earlier speech, for context:\n{earlier}\n\nQuestion: {question}" if earlier else question
         messages.append({"role": "user", "content": content})
 
@@ -476,6 +496,8 @@ class AudioDetectorWorker:
         full_answer = ""
         try:
             for token in self.answer_provider.answer_stream(messages):
+                if self.ended:
+                    return ""  # the session ended: show and save nothing more (ANS-009)
                 full_answer += token
                 self.signals.answer_token.emit(token)
             if not full_answer.strip():
@@ -486,8 +508,10 @@ class AudioDetectorWorker:
             self.signals.answer_done.emit(question, full_answer.strip())
             return "Sorry, could not generate an answer."
 
+        if self.ended:
+            return ""  # the session ended after the last token (ANS-009)
         answer = full_answer.strip()
-        self._last_error = None
+        self._logged_errors.clear()
 
         self.conversation_history.append((question, answer))
         if len(self.conversation_history) > 10:
@@ -583,12 +607,26 @@ class AudioDetectorWorker:
         is_q = self.is_question(transcription)
         self.signals.transcription.emit(transcription, is_q)
         if is_q:
-            self.signals.log.emit("Generating answer...", "info")
-            self.answer_question(transcription)
+            self.questions.put((transcription, list(self.recent_speech)))
         self.recent_speech.append(transcription)
+
+    def _answer_loop(self):
+        """Answer queued questions one at a time, so the capture loop never waits for an answer (CAP-010)."""
+        while not self.ended:
+            try:
+                question, earlier = self.questions.get(timeout=0.2)
+            except queue.Empty:
+                if not self.is_running:
+                    return  # capture stopped and nothing waits
+                continue
+            if not self.ended:  # after a stream failure the waiting questions are still answered
+                self.signals.log.emit("Generating answer...", "info")
+                self.answer_question(question, earlier)
 
     def run(self):
         self.is_running = True
+        self.answer_thread = threading.Thread(target=self._answer_loop, daemon=True)
+        self.answer_thread.start()
         self.signals.log.emit(f"Starting capture from device {self.device_index}", "success")
         self.signals.log.emit(f"Sample rate: {self.sample_rate} Hz | VAD: {MIN_CHUNK_DURATION}-{MAX_CHUNK_DURATION}s", "info")
         status = "stopped"
@@ -640,6 +678,7 @@ class AudioDetectorWorker:
             self.signals.stopped.emit(status)
 
     def stop(self):
+        self.ended = True
         self.is_running = False
 
 
@@ -1493,10 +1532,14 @@ class ConfigWindow(QWidget):
             device_index = source_name
 
         try:
-            device_info = sd.query_devices(device_index, 'input')
-            sample_rate = int(device_info['default_samplerate'])
+            sd.check_input_settings(device=device_index, channels=CHANNELS, samplerate=SAMPLE_RATE)
+            sample_rate = SAMPLE_RATE  # Whisper's rate, which WebRTC VAD supports too (CAP-011)
         except Exception:
-            sample_rate = SAMPLE_RATE
+            try:
+                device_info = sd.query_devices(device_index, 'input')
+                sample_rate = int(device_info['default_samplerate'])
+            except Exception:
+                sample_rate = SAMPLE_RATE
 
         return source_name, device_index, sample_rate
 
@@ -1933,8 +1976,9 @@ class TestModeWindow(QMainWindow):
 
     def on_answer_start(self, question):
         """Streaming: prepare question block, start empty answer"""
-        self.status_label.setText("Processing...")
-        self.status_label.setStyleSheet("color: #FF9800; font-size: 14px; font-weight: bold;")
+        if self.worker is None or self.worker.is_running:  # else keep the stream failure status
+            self.status_label.setText("Processing...")
+            self.status_label.setStyleSheet("color: #FF9800; font-size: 14px; font-weight: bold;")
         c = COLORS[self.theme]
         q_bg = c['input_bg']
         self.qa_text.append(
@@ -1959,8 +2003,9 @@ class TestModeWindow(QMainWindow):
 
     def on_answer_done(self, question, answer):
         """Streaming: finalize answer block"""
-        self.status_label.setText("Listening...")
-        self.status_label.setStyleSheet("color: #4CAF50; font-size: 14px; font-weight: bold;")
+        if self.worker is None or self.worker.is_running:  # else keep the stream failure status
+            self.status_label.setText("Listening...")
+            self.status_label.setStyleSheet("color: #4CAF50; font-size: 14px; font-weight: bold;")
         cursor = self.qa_text.textCursor()
         cursor.movePosition(QTextCursor.End)
         cursor.insertHtml('</span></div><br>')

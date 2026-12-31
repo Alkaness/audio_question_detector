@@ -1,11 +1,13 @@
+import contextlib
 import json
+import threading
 
 import numpy as np
 import pytest
 
 import audio_detector_gui as app
 from context_manager import build_context_prompt
-from fakes import FakeProvider, make_worker
+from fakes import FakeProvider, answer_waiting, make_worker
 
 SPEECH = np.full(2 * 16000, 0.5, dtype=np.float32)  # 2 s, loud enough for the volume-based speech check
 SETUP = "Let's say a service gets ten thousand requests a second."
@@ -14,13 +16,18 @@ QUESTION = "How would you cache its responses?"
 
 @pytest.fixture
 def hear(monkeypatch):
-    """Run chunks through the worker's pipeline; each chunk is transcribed to the next text."""
+    """Run chunks through the worker's pipeline; each chunk is transcribed to the next text.
+
+    A question is answered before the next chunk, unless `answer` is False: then questions stay queued.
+    """
     monkeypatch.setattr(app, "WEBRTC_VAD_AVAILABLE", False)
 
-    def hear(worker, *texts):
+    def hear(worker, *texts, answer=True):
         for text in texts:
             worker.transcription_provider.transcript = text
             worker.process_chunk(SPEECH)
+            if answer:
+                answer_waiting(worker)
     return hear
 
 
@@ -171,3 +178,79 @@ def test_ans_008_new_session_starts_empty(hear):
     text = text_of(provider.answer_calls[0])
     assert SETUP in text
     assert not any(s in text for s in old_session)
+
+
+def test_ans_008_waiting_question_gets_the_speech_before_it(hear):
+    provider = FakeProvider()
+    worker = make_worker(answer_provider=provider)
+    opening, first, after = "We are designing a product catalog.", "What database would you use?", "Prices change often."
+    # QUESTION waits while `first` is answered, and `after` is heard before either answer starts.
+    hear(worker, opening, first, SETUP, QUESTION, after, answer=False)
+    answer_waiting(worker)
+    assert len(provider.answer_calls) == 2
+    first_text = text_of(provider.answer_calls[0])
+    assert opening in first_text
+    assert not any(s in first_text for s in (SETUP, QUESTION, after))
+    # Leave out the plain conversation turn for `first` (ANS-004); the earlier speech remains.
+    second_text = text_of(provider.answer_calls[1], leave_out=(first, "Fine."))
+    assert_in_order(second_text, [opening, first, SETUP, QUESTION])
+    assert second_text.count(QUESTION) == 1
+    assert after not in second_text
+
+
+class EndsSessionAfterFirstToken(FakeProvider):
+    """Streams an answer and ends the session after its first token, as closing the window does."""
+
+    worker = None
+
+    def answer_stream(self, messages, model=None, **kwargs):
+        self.answer_calls.append(messages)
+        yield "Kafka is"
+        self.worker.stop()
+        yield " a log"
+        yield " of events."
+
+
+def test_ans_009_ending_the_session_stops_the_answer(hear, monkeypatch):
+    monkeypatch.setattr(app.sd, "InputStream", lambda **kwargs: contextlib.nullcontext())
+    provider = EndsSessionAfterFirstToken()
+    worker = make_worker(answer_provider=provider)
+    provider.worker = worker
+    hear(worker, "What is Kafka?", "What is Docker?", answer=False)  # both wait for the answer thread
+    thread = threading.Thread(target=worker.run, daemon=True)
+    thread.start()
+    thread.join(3)
+    worker.stop()
+    thread.join(3)
+    worker.answer_thread.join(5)
+    assert not worker.answer_thread.is_alive()
+    tokens = [token for (token,) in worker.signals.of("answer_token")]
+    assert tokens in (["Kafka is"], ["Kafka is", " a log"])  # nothing after the token in progress
+    assert worker.signals.of("answer_start") == [("What is Kafka?",)]  # the waiting question is not started
+    assert not app.HISTORY_FILE.exists()
+
+
+class EndsSessionAfterLastToken(FakeProvider):
+    """Ends the session after the last token, before the stream reports that it is done."""
+
+    worker = None
+
+    def answer_stream(self, messages, model=None, **kwargs):
+        yield "Kafka is a log of events."
+        self.worker.stop()
+
+
+def test_ans_009_answer_is_not_saved_when_the_session_ends_after_its_last_token(monkeypatch):
+    monkeypatch.setattr(app.sd, "InputStream", lambda **kwargs: contextlib.nullcontext())
+    provider = EndsSessionAfterLastToken()
+    worker = make_worker(answer_provider=provider)
+    provider.worker = worker
+    worker.questions.put(("What is Kafka?", []))
+    thread = threading.Thread(target=worker.run, daemon=True)
+    thread.start()
+    thread.join(3)
+    worker.stop()
+    thread.join(3)
+    worker.answer_thread.join(5)
+    assert not app.HISTORY_FILE.exists()
+    assert worker.conversation_history == []

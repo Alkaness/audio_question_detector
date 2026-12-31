@@ -37,3 +37,8 @@ Verify: test
 WHEN a question is answered, THE worker SHALL send with it, marked as earlier speech, the transcriptions it emitted for up to 3 chunks before the question in the same session, oldest first, whether or not they were questions. THE worker SHALL NOT add them to the conversation memory (ANS-004) or the history file.
 Example: the question `How would you cache its responses?` that follows the chunk `Let's say a service gets ten thousand requests a second.` is sent together with that chunk.
 Verify: test
+
+### ANS-009 Ending a session stops the answer
+WHEN a session ends, THE worker SHALL emit no more tokens of the running answer after the one in progress, SHALL NOT save that answer to the history file, and SHALL NOT start answering questions that are still waiting.
+Known gap: the provider request itself ends only when its next token arrives or it fails.
+Verify: test

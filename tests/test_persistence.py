@@ -18,7 +18,7 @@ import audio_detector_gui as app
 import context_manager
 import screen_capture
 from context_manager import load_context, parse_resume, save_context
-from fakes import REPO_ROOT, FakeProvider, make_worker, run_isolated
+from fakes import REPO_ROOT, FakeProvider, answer_waiting, make_worker, run_isolated
 from providers import get_provider
 
 TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}")
@@ -337,6 +337,7 @@ def test_per_007_no_transcript_answer_or_resume_in_the_log_file(make_test_window
         context_prompt="Resume: Jane Doe, Kafka at Initech",
     )
     worker.process_chunk(np.full(2 * 16000, 0.5, dtype=np.float32))  # loud enough for the volume-based check
+    answer_waiting(worker)
     for name, *args in worker.signals.events:  # what the connections in start_detection deliver
         for window in windows:
             getattr(window, "log_message" if name == "log" else f"on_{name}")(*args)

@@ -89,6 +89,15 @@ ENGLISH_LEAD_INS = re.compile(
     r"^(?:(?:so|okay|ok|well|and|now|alright|right|great|then|but|also|please|next)\b,?\s*)+")
 # A sentence ends after . ! ? ؟ and whitespace, or right after a full-width 。！？
 SENTENCE_END = re.compile(r"(?<=[.!?؟])\s+|(?<=[。！？])")
+# The Unicode blocks of Thai, kana (also half-width) and Chinese characters
+NO_SPACE_SCRIPTS = re.compile(
+    "[\u0e00-\u0e7f\u3005-\u3007\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff66-\uff9f\U00020000-\U0003ffff]")
+
+
+def count_words(text):
+    """Count the words of `text`; each Chinese, Japanese or Thai letter is a word, and then only those count."""
+    # isalpha() leaves out punctuation and the Thai combining vowel and tone marks
+    return sum(char.isalpha() for char in NO_SPACE_SCRIPTS.findall(text)) or len(text.split())
 
 
 def get_language_names():

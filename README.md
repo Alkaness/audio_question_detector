@@ -244,9 +244,9 @@ Providers retire models from time to time, and the app then shows the provider's
 
 ## Overlay Hotkeys
 
-All hotkeys require **double-press** within 400ms:
+All hotkeys require **double-press** within 400ms. These are the default keys:
 
-| Key | Action |
+| Default key | Action |
 |-----|--------|
 | `F1` ×2 | Hide overlay (go silent) |
 | `F2` ×2 | Restore overlay |
@@ -262,9 +262,11 @@ All hotkeys require **double-press** within 400ms:
 | `F12` ×2 | Scroll overlay down |
 | `Escape` | Close overlay, return to Settings (only when click-through is off) |
 
+To change a key, click **Hotkeys** in the settings window. You can choose `F1` to `F12`, `Insert`, `Home`, `End`, `Page Up`, `Page Down`, `Pause` and `Scroll Lock`. Each key can trigger only one action, and a change applies from the next session on. `Escape` cannot be changed.
+
 **Stop Session** in the tray menu also closes the overlay and returns to Settings.
 
-> **Note:** the focused app receives the hotkeys too. In a browser, a double `F5` reloads the page, which can drop a web call. Configurable hotkeys are planned as a separate change.
+> **Note:** the focused app receives the hotkeys too. In a browser, a double `F5` reloads the page, which can drop a web call. If an app reacts to a hotkey, move that action to another key under **Hotkeys** in the settings window.
 
 ## Screen Sharing Privacy
 

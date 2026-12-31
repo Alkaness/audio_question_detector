@@ -1,12 +1,12 @@
 # Windows, sessions, tray and hotkeys
 
 The settings window starts a session in Test Mode (a normal window) or Overlay Mode (a frameless, click-through window controlled by global hotkeys). The tray menu and the history window are reachable from the settings window.
-Code: `ConfigWindow`, `TestModeWindow`, `OverlayWindow`, `HotkeyManager` and `HistoryWindow` in `audio_detector_gui.py`.
+Code: `ConfigWindow`, `TestModeWindow`, `OverlayWindow`, `HotkeyManager`, `HotkeyDialog` and `HistoryWindow` in `audio_detector_gui.py`.
 
 ## Requirements
 
 ### UI-001 Double-press hotkeys
-WHEN the same function key is pressed twice within 0.4 s, THE overlay SHALL run that key's action: F1 hide, F2 show, F3 quit, F4 copy the last answer, F5 toggle click-through, F6 capture the screen, F7 and F8 opacity up and down, F9 and F10 font size up and down, F11 and F12 scroll up and down. A single press, or two presses further apart, SHALL do nothing.
+WHEN the key of an overlay action is pressed twice within 0.4 s, THE overlay SHALL run that action. The default keys are F1 hide, F2 show, F3 quit, F4 copy the last answer, F5 toggle click-through, F6 capture the screen, F7 and F8 opacity up and down, F9 and F10 font size up and down, and F11 and F12 scroll up and down. UI-013 lets the user change them. A single press, or two presses further apart, SHALL do nothing.
 Verify: test
 
 ### UI-002 Clear history
@@ -54,6 +54,10 @@ Verify: test
 WHEN the settings window opens, it SHALL fit within the available area of the primary screen and, if that area is tall enough, show all settings without scrolling. THE settings SHALL scroll when they do not fit.
 Verify: test
 
+### UI-013 Configurable hotkeys
+THE settings window SHALL let the user choose the key that triggers each overlay action and SHALL save the choice. It SHALL offer F1 to F12, Insert, Home, End, Page Up, Page Down, Pause and Scroll Lock, and no letters, digits, Space, Enter or Backspace. IF the chosen key already triggers another action, THEN THE settings window SHALL refuse it and name that action. IF the saved keys are incomplete, contain an unknown key or use a key twice, THEN THE app SHALL use the default keys.
+Verify: test
+
 ### UI-014 Answers rendered from Markdown
 WHEN an answer or a screen analysis finishes, THE Test Mode window and the overlay SHALL show it rendered from Markdown: headings, lists, bold, italics, inline code, and code blocks in a monospace font with their line breaks. HTML in the answer SHALL show as text.
 Verify: test
@@ -68,6 +72,14 @@ Verify: test
 
 ### UI-017 Saved source is selected exactly
 WHEN the settings window opens, it SHALL select the saved audio source by an identifier that does not change when other devices are added or removed: the PulseAudio source name on Linux, and the device and host API names elsewhere. IF the saved source is no longer present, THEN it SHALL select the first source.
+Verify: test
+
+### UI-018 Test Mode on small screens
+WHEN Test Mode opens, its window SHALL fit within the available area of the primary screen.
+Verify: test
+
+### UI-019 Full setting names
+THE settings window SHALL show the full name of the selected transcription provider, answer provider, speech language and answer language at its default width.
 Verify: test
 
 ### UI-020 Hidden overlay keeps answers and errors

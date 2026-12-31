@@ -43,11 +43,14 @@ class OllamaProvider(AIProvider):
         for line in resp.iter_lines():
             if line:
                 data = json.loads(line)
+                if data.get("error"):  # a failure after the 200 status was sent
+                    raise RuntimeError(f"Ollama error: {data['error']}")
                 token = data.get("message", {}).get("content", "")
                 if token:
                     yield token
                 if data.get("done", False):
-                    break
+                    return
+        raise RuntimeError("Ollama closed the connection before the answer was complete.")
 
     def answer_stream(self, messages, model=None, **kwargs):
         # Ollama uses /api/chat with OpenAI-compatible message format

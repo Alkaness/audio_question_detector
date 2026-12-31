@@ -58,7 +58,7 @@ Do not use `isolation: worktree` for stacked branches. Such a worktree starts fr
 
 ## Gotchas
 
-- `audio_detector_gui` calls `load_dotenv()` at import time and computes file paths from `HOME`. Set the environment first.
+- `audio_detector_gui` loads API keys (`load_api_keys()`) at import time and computes file paths from `HOME`. Set the environment first.
 - Keep a reference to every running `QThread` until it finishes. Start screen analyses with `_start_screen_analysis()`, which does this.
 - End a session with `close()`. Its `closeEvent` stops capture and hotkeys and calls `ConfigWindow.session_ended()`, which restores the default audio source and shows the settings window.
 - Providers raise on failure. The worker and `analyze_screenshot` catch the error and show it in the window. Do not return error text as a result.

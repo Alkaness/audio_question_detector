@@ -31,7 +31,7 @@ class OpenAIProvider(AIProvider):
         if not OPENAI_AVAILABLE:
             raise ImportError("OpenAI package not installed. Run: pip install openai")
         if not api_key:
-            raise ValueError("OpenAI requires an API key. Set OPENAI_API_KEY in .env")
+            raise ValueError("OpenAI requires an API key. Set OPENAI_API_KEY in ~/.audio_detector.env")
         self.client = OpenAI(api_key=api_key)
 
     def transcribe(self, wav_buffer, language="en", prompt="") -> str:

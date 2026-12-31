@@ -1,9 +1,10 @@
 """Test setup: offscreen Qt, a throwaway home directory, no real API keys and no Wayland session.
 
 Everything above the app import must run first: the app reads HOME at import
-time and calls load_dotenv(), which never overrides variables that already exist.
+time and loads .env and ~/.audio_detector.env, which never override variables that already exist.
 """
 import atexit
+import logging
 import os
 import shutil
 import tempfile
@@ -42,11 +43,23 @@ def qapp():
 
 @pytest.fixture(autouse=True)
 def isolated_files(tmp_path, monkeypatch):
-    """Point every file the app writes at this test's own directory."""
+    """Point every file the app writes or reads keys from at this test's own directory.
+
+    Afterwards, close every handler on the app's logger, so no test writes into the next one's log file.
+    """
     monkeypatch.setattr(app, "CONFIG_FILE", tmp_path / "config.json")
     monkeypatch.setattr(app, "HISTORY_FILE", tmp_path / "history.jsonl")
     monkeypatch.setattr(context_manager, "CONTEXT_FILE", tmp_path / "context.json")
-    return tmp_path
+    monkeypatch.setattr(app, "LOG_FILE", tmp_path / ".audio_detector.log")
+    monkeypatch.setattr(app, "KEY_FILE", tmp_path / ".audio_detector.env")
+    monkeypatch.setattr(app, "DOTENV_FILE", str(tmp_path / ".env"))  # does not exist
+    yield tmp_path
+    logger = logging.getLogger("audio_detector")
+    for handler in logger.handlers[:]:
+        logger.removeHandler(handler)
+        handler.close()
+    for log_filter in logger.filters[:]:
+        logger.removeFilter(log_filter)
 
 
 @pytest.fixture

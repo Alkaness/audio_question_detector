@@ -1559,9 +1559,6 @@ class ConfigWindow(QWidget):
 
         # Populate sources
         self.refresh_sources()
-        index = self.source_combo.findData(self.config.get("source_name"), SOURCE_ID_ROLE)
-        if index >= 0:
-            self.source_combo.setCurrentIndex(index)
 
         # Tall enough for every setting if the screen allows (80 px leave room for the title bar), centered.
         # Nested layouts still hold the sizes from before the stylesheet applied, so recompute them first.
@@ -1636,6 +1633,8 @@ class ConfigWindow(QWidget):
 
 
     def refresh_sources(self):
+        # The list is empty or shows "No devices found" when there is no choice to keep (UI-025)
+        chosen = self.source_combo.currentData(SOURCE_ID_ROLE)
         self.source_combo.clear()
         sources = get_audio_sources()
         for friendly, source_id, device in sources:
@@ -1643,6 +1642,11 @@ class ConfigWindow(QWidget):
             self.source_combo.setItemData(self.source_combo.count() - 1, source_id, SOURCE_ID_ROLE)
         if not sources:
             self.source_combo.addItem("No devices found", None)
+        for wanted in (chosen, self.config.get("source_name")):
+            index = self.source_combo.findData(wanted, SOURCE_ID_ROLE) if wanted else -1
+            if index >= 0:
+                self.source_combo.setCurrentIndex(index)
+                break
 
     def get_device_config(self):
         """Returns (source_name, device_index, sample_rate) or None on error"""

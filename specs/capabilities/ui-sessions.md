@@ -103,3 +103,8 @@ Verify: test
 ### UI-024 Copy keeps the last good answer
 WHEN the user runs the copy action, THE overlay SHALL copy the most recently finished audio answer or screen analysis that did not fail. A failed one SHALL NOT replace it. IF none has finished without a failure, THEN THE overlay SHALL leave the clipboard unchanged and SHALL show that there is no answer to copy yet.
 Verify: test
+
+### UI-025 Refresh keeps the chosen source
+WHEN the user refreshes the source list, THE settings window SHALL keep the chosen source selected, found by the identifier of UI-017. IF the chosen source is no longer present, or the list had no source before the refresh, THEN it SHALL select the saved source, and the first source if the saved one is not present either.
+Known limits: a source that was gone at one refresh and is back at the next is not selected again by itself if another source was selected in between. The limits of UI-017 for devices with the same name apply.
+Verify: test
